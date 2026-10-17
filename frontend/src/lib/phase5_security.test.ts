@@ -34,7 +34,7 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
           success: true,
           hostname: "localhost",
         }),
-      } as any);
+      } as unknown as Response);
 
       const result = await verifyTurnstileToken("valid_token", "127.0.0.1");
       expect(result.success).toBe(true);
@@ -49,7 +49,7 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
           success: true,
           hostname: "evil-phishing.com",
         }),
-      } as any);
+      } as unknown as Response);
 
       const result = await verifyTurnstileToken("valid_token", "127.0.0.1");
       expect(result.success).toBe(false);
@@ -141,5 +141,51 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
       expect(validateCsrf(postReq)).toBe(true);
     });
   });
+
+  describe("Release 3: Trusted Proxy Client IP Forwarding & Cookie Security Flags", () => {
+    beforeEach(() => {
+      delete process.env.TRUSTED_PROXY_HOPS;
+      delete process.env.TRUST_CF_CONNECTING_IP;
+      delete process.env.COOKIE_SECURE;
+    });
+
+    it("strips spoofed X-Forwarded-For and CF-Connecting-IP when TRUSTED_PROXY_HOPS is 0", async () => {
+      const { extractTrustedClientIp, buildForwardedHeaders } = await import("./proxyHeaders");
+      const req = new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: {
+          "x-forwarded-for": "1.2.3.4, 5.6.7.8",
+          "cf-connecting-ip": "9.9.9.9",
+        },
+      });
+      expect(extractTrustedClientIp(req)).toBeUndefined();
+      expect(buildForwardedHeaders(req)).toEqual({});
+    });
+
+    it("extracts the Nth hop from the right when TRUSTED_PROXY_HOPS > 0", async () => {
+      const { extractTrustedClientIp, buildForwardedHeaders } = await import("./proxyHeaders");
+      process.env.TRUSTED_PROXY_HOPS = "1";
+      const req = new NextRequest("http://localhost:3000/api/backend/client/profile/", {
+        method: "GET",
+        headers: {
+          "x-forwarded-for": "198.51.100.1, 203.0.113.50",
+        },
+      });
+      expect(extractTrustedClientIp(req)).toBe("203.0.113.50");
+      expect(buildForwardedHeaders(req)).toEqual({
+        "X-Forwarded-For": "203.0.113.50",
+      });
+    });
+
+    it("honors COOKIE_SECURE override for plain-HTTP VM vs HTTPS deployments", async () => {
+      const { isCookieSecure } = await import("./proxyHeaders");
+      process.env.COOKIE_SECURE = "false";
+      expect(isCookieSecure()).toBe(false);
+
+      process.env.COOKIE_SECURE = "true";
+      expect(isCookieSecure()).toBe(true);
+    });
+  });
 });
+
 
