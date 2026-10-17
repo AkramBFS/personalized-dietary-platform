@@ -1,7 +1,10 @@
+import logging
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from django.core.cache import caches
+
+logger = logging.getLogger(__name__)
 
 
 class RedisHealthCheckView(APIView):
@@ -24,11 +27,12 @@ class RedisHealthCheckView(APIView):
                 "redis": "connected",
                 "ratelimit_db": "active",
             }, status=200)
-        except Exception as e:
+        except Exception as exc:
+            logger.error("Redis health probe failed: %s", exc)
             return Response({
                 "status": "error",
                 "redis": "unreachable",
-                "message": str(e),
+                "message": "Redis cache is currently unreachable.",
             }, status=503)
 
 
@@ -40,4 +44,5 @@ class LiveHealthCheckView(APIView):
             "status": "ok",
             "service": "nutriplatform-backend",
         }, status=200)
+
 

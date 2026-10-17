@@ -1,10 +1,9 @@
+import logging
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated 
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework import status
-from django_ratelimit.decorators import ratelimit
-from django.utils.decorators import method_decorator
 
 from .serializers import (
     RegisterClientSerializer,
@@ -13,13 +12,19 @@ from .serializers import (
     LogoutSerializer,
     get_tokens_for_user,
 )
-from .throttles import LoginCompositeThrottle, LoginIPThrottle
+from .throttles import (
+    LoginCompositeThrottle,
+    LoginIPThrottle,
+    RegistrationRateThrottle,
+)
+
+logger = logging.getLogger(__name__)
 
 
-@method_decorator(ratelimit(key='ip', rate='5/m', method='POST', block=True), name='post')
 class RegisterClientView(APIView):
     permission_classes = [AllowAny]
     parser_classes     = [MultiPartParser, FormParser]
+    throttle_classes   = [RegistrationRateThrottle]
 
     def post(self, request):
         serializer = RegisterClientSerializer(data=request.data)
@@ -50,25 +55,18 @@ class RegisterClientView(APIView):
             "errors": serializer.errors
         }, status=status.HTTP_400_BAD_REQUEST)
 
-@method_decorator(ratelimit(key='ip', rate='5/m', method='POST', block=True), name='post')
+
 class RegisterNutritionistView(APIView):
     permission_classes = [AllowAny]
     parser_classes     = [MultiPartParser, FormParser]
+    throttle_classes   = [RegistrationRateThrottle]
 
     def post(self, request):
         try:
             serializer = RegisterNutritionistSerializer(data=request.data)
 
             if serializer.is_valid():
-                print("✅ Serializer valid")
-
                 user, nutritionist = serializer.save()
-                print("✅ Saved user & nutritionist")
-
-                # 👇 comment this if still present
-                # tokens = get_tokens_for_user(user)
-
-                print("✅ Before response")
 
                 return Response({
                     "status": "success",
@@ -85,14 +83,20 @@ class RegisterNutritionistView(APIView):
                     }
                 }, status=status.HTTP_201_CREATED)
 
-            print("❌ Validation failed")
             return Response({
                 "errors": serializer.errors
             }, status=400)
 
-        except Exception as e:
-            print("💥 ERROR:", str(e))
-            return Response({"error": str(e)}, status=500)
+        except Exception:
+            logger.exception("Unhandled error during nutritionist registration")
+            return Response(
+                {
+                    "status": "error",
+                    "message": "An unexpected error occurred during registration.",
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
 
 class LoginView(APIView):
     permission_classes = [AllowAny]

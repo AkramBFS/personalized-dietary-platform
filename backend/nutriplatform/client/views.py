@@ -934,8 +934,12 @@ class AICalorieSubmitView(APIView):
         }, status=status.HTTP_202_ACCEPTED)
 
 
+from users.throttles import AIStatusPollingThrottle
+
+
 class AICalorieStatusView(APIView):
     permission_classes = [IsAuthenticated, IsPremiumClient]
+    throttle_classes = [AIStatusPollingThrottle]
 
     def get(self, request, log_id):
         try:
@@ -1017,6 +1021,7 @@ class AICalorieStatusView(APIView):
 
 class AICalorieActiveView(APIView):
     permission_classes = [IsAuthenticated, IsPremiumClient]
+    throttle_classes = [AIStatusPollingThrottle]
 
     def get(self, request):
         try:

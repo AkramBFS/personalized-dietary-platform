@@ -13,6 +13,7 @@ from rest_framework.permissions import AllowAny
 from client.models import Client
 from nutritionist.models import Nutritionist, NutritionistPatient
 from marketplace.models import Plan
+from users.throttles import MediaServingRateThrottle
 
 DEFAULT_PUBLIC_ASSETS = {
     'default_avatar.png',
@@ -44,6 +45,7 @@ class AuthoritativeMediaServeView(APIView):
     strict path canonicalization, traversal rejection, and defensive security headers.
     """
     permission_classes = [AllowAny]  # Tier checks handle authentication per resource
+    throttle_classes = [MediaServingRateThrottle]
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)

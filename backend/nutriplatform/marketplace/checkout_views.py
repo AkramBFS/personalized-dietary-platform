@@ -24,6 +24,7 @@ from .models import (
 )
 from client.models import Client, PremiumSubscription
 from nutritionist.models import Nutritionist
+from users.throttles import PaymentCheckoutRateThrottle
 from .services.fulfillment import fulfill_checkout_session
 from . import stripe_utils
 
@@ -49,6 +50,7 @@ class CheckoutCreateView(APIView):
     initializes or reuses Stripe PaymentIntent, and returns client_secret.
     """
     permission_classes = [IsAuthenticated]
+    throttle_classes = [PaymentCheckoutRateThrottle]
 
     def post(self, request):
         item_type = request.data.get('item_type')
@@ -446,6 +448,7 @@ class CheckoutConfirmView(APIView):
     All unearned transaction token bypasses are rejected.
     """
     permission_classes = [IsAuthenticated]
+    throttle_classes = [PaymentCheckoutRateThrottle]
 
     def post(self, request, checkout_id):
         try:
@@ -577,6 +580,7 @@ class StripeWebhookView(APIView):
     """
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = []
 
     def post(self, request):
         sig_header = request.META.get('HTTP_STRIPE_SIGNATURE')
