@@ -6,10 +6,21 @@ from datetime import timedelta
 # ─── Base ────────────────────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = config('SECRET_KEY')
 DEBUG = config('DEBUG', default=False, cast=bool)
+TESTING = 'test' in sys.argv or any('pytest' in arg for arg in sys.argv)
+SECRET_KEY = config(
+    'SECRET_KEY',
+    default='django-insecure-local-dev-only-key-32-chars-minimum' if DEBUG else '',
+)
 
-ALLOWED_HOSTS = ['*']   # tighten this before production
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in config(
+        'ALLOWED_HOSTS',
+        default='localhost,127.0.0.1,[::1],backend,frontend,testserver',
+    ).split(',')
+    if h.strip()
+]
 
 # ─── Applications ────────────────────────────────────────────────────────────
 DJANGO_APPS = [
@@ -71,29 +82,63 @@ AUTHENTICATION_BACKENDS = [
 ]
 
 # ─── Django Axes (Brute Force Protection) ──────────────────────────────────────
-AXES_ENABLED            = not ('test' in sys.argv)
-AXES_FAILURE_LIMIT      = 5
-AXES_COOLOFF_TIME       = 0.5  # 30 minutes
-AXES_LOCKOUT_CALLABLE   = 'users.throttles.axes_lockout_response'
-AXES_RESET_ON_SUCCESS   = True
-AXES_CLIENT_IP_CALLABLE = 'users.throttles.get_client_ip'
+AXES_ENABLED             = not TESTING
+AXES_FAILURE_LIMIT       = config('AXES_FAILURE_LIMIT', default=5, cast=int)
+AXES_COOLOFF_TIME        = config('AXES_COOLOFF_TIME', default=0.5, cast=float)  # 30 minutes
+AXES_LOCKOUT_PARAMETERS  = [['username', 'ip_address']]
+AXES_USERNAME_FORM_FIELD = 'email'
+AXES_LOCKOUT_CALLABLE    = 'users.throttles.axes_lockout_response'
+AXES_RESET_ON_SUCCESS    = True
+AXES_CLIENT_IP_CALLABLE  = 'users.throttles.get_client_ip'
 
-# ── CORS ───────────────────────────────────────────────────────────────────────
+# ── CORS & CSRF Origins ───────────────────────────────────────────────────────
 CORS_ALLOWED_ORIGINS = [
-    'http://localhost:3000',      # Nextjs dev server
-    'http://localhost:8001',     # AI service
+    origin.strip()
+    for origin in config(
+        'CORS_ALLOWED_ORIGINS',
+        default='http://localhost:3000,http://127.0.0.1:3000',
+    ).split(',')
+    if origin.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True
 
-# ── Security Headers & Proxy Topology ───────────────────────────────────────────
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in config(
+        'CSRF_TRUSTED_ORIGINS',
+        default='http://localhost:3000,http://127.0.0.1:3000',
+    ).split(',')
+    if origin.strip()
+]
+
+# ── Security Headers, Proxy Topology & Cookie Flags ───────────────────────────
 SECURE_BROWSER_XSS_FILTER   = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS             = 'DENY'
-SECURE_PROXY_SSL_HEADER     = ('HTTP_X_FORWARDED_PROTO', 'https')
-USE_X_FORWARDED_HOST        = True
-SESSION_COOKIE_SECURE       = config('SESSION_COOKIE_SECURE', default=not DEBUG, cast=bool)
-CSRF_COOKIE_SECURE          = config('CSRF_COOKIE_SECURE', default=not DEBUG, cast=bool)
+
+NUM_PROXIES                 = config('NUM_PROXIES', default=0, cast=int)
+TRUST_CF_CONNECTING_IP      = config('TRUST_CF_CONNECTING_IP', default=False, cast=bool)
+TRUST_X_FORWARDED_PROTO     = config(
+    'TRUST_X_FORWARDED_PROTO',
+    default=(NUM_PROXIES > 0 or TESTING),
+    cast=bool,
+)
+SECURE_PROXY_SSL_HEADER     = ('HTTP_X_FORWARDED_PROTO', 'https') if TRUST_X_FORWARDED_PROTO else None
+USE_X_FORWARDED_HOST        = config('USE_X_FORWARDED_HOST', default=(NUM_PROXIES > 0), cast=bool)
+
 SECURE_SSL_REDIRECT         = config('SECURE_SSL_REDIRECT', default=False, cast=bool)
+SECURE_HSTS_SECONDS         = config('SECURE_HSTS_SECONDS', default=300 if SECURE_SSL_REDIRECT else 0, cast=int)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = config('SECURE_HSTS_INCLUDE_SUBDOMAINS', default=False, cast=bool)
+SECURE_HSTS_PRELOAD         = False
+
+COOKIE_SECURE_DEFAULT       = config('COOKIE_SECURE', default=(not DEBUG and SECURE_SSL_REDIRECT), cast=bool)
+SESSION_COOKIE_HTTPONLY     = True
+CSRF_COOKIE_HTTPONLY        = config('CSRF_COOKIE_HTTPONLY', default=True, cast=bool)
+SESSION_COOKIE_SAMESITE     = config('SESSION_COOKIE_SAMESITE', default='Lax')
+CSRF_COOKIE_SAMESITE        = config('CSRF_COOKIE_SAMESITE', default='Lax')
+SESSION_COOKIE_SECURE       = config('SESSION_COOKIE_SECURE', default=COOKIE_SECURE_DEFAULT, cast=bool)
+CSRF_COOKIE_SECURE          = config('CSRF_COOKIE_SECURE', default=COOKIE_SECURE_DEFAULT, cast=bool)
+
 
 
 ROOT_URLCONF = 'nutriplatform.urls'
@@ -167,8 +212,19 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# ─── Scoped Rate Limit Settings ──────────────────────────────────────────────
+THROTTLE_RATE_ANON             = config('THROTTLE_RATE_ANON', default='60/minute')
+THROTTLE_RATE_USER             = config('THROTTLE_RATE_USER', default='180/minute')
+THROTTLE_RATE_MEDIA_SERVING    = config('THROTTLE_RATE_MEDIA_SERVING', default='300/minute')
+THROTTLE_RATE_AI_STATUS_POLL   = config('THROTTLE_RATE_AI_STATUS_POLL', default='180/minute')
+THROTTLE_RATE_PAYMENT_CHECKOUT = config('THROTTLE_RATE_PAYMENT_CHECKOUT', default='15/minute')
+THROTTLE_RATE_REGISTRATION     = config('THROTTLE_RATE_REGISTRATION', default='5/minute')
+THROTTLE_RATE_LOGIN_COMPOSITE  = config('THROTTLE_RATE_LOGIN_COMPOSITE', default='5/minute')
+THROTTLE_RATE_LOGIN_IP         = config('THROTTLE_RATE_LOGIN_IP', default='20/hour')
+
 # ─── Django REST Framework ───────────────────────────────────────────────────
 REST_FRAMEWORK = {
+    'NUM_PROXIES': NUM_PROXIES,
 
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'nutriplatform.middleware.rls.RLSJWTAuthentication',
@@ -179,20 +235,26 @@ REST_FRAMEWORK = {
     # Custom exception handler
     'EXCEPTION_HANDLER': 'utils.exceptions.custom_exception_handler',
 
-    #  Global pagination
+    # Global pagination
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 10,
 
-    
-    'EXCEPTION_HANDLER': 'utils.exceptions.custom_exception_handler',
-
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 
+    'DEFAULT_THROTTLE_CLASSES': (
+        'users.throttles.DefaultAnonRateThrottle',
+        'users.throttles.DefaultUserRateThrottle',
+    ),
     'DEFAULT_THROTTLE_RATES': {
-        'anon': '30/minute',
-        'user': '120/minute',
-        'login_composite': '5/minute',
-        'login_ip': '20/hour',
+        'anon':             THROTTLE_RATE_ANON,
+        'user':             THROTTLE_RATE_USER,
+        'media_serving':    THROTTLE_RATE_MEDIA_SERVING,
+        'ai_status_poll':   THROTTLE_RATE_AI_STATUS_POLL,
+        'ai_submit':        f"{config('AI_BURST_PER_MINUTE_PER_USER', default=6, cast=int)}/minute",
+        'payment_checkout': THROTTLE_RATE_PAYMENT_CHECKOUT,
+        'registration':     THROTTLE_RATE_REGISTRATION,
+        'login_composite':  THROTTLE_RATE_LOGIN_COMPOSITE,
+        'login_ip':         THROTTLE_RATE_LOGIN_IP,
     },
 }
 
@@ -207,14 +269,20 @@ SIMPLE_JWT = {
 }
 
 
-CALORIE_NINJAS_KEY = config('CALORIE_NINJAS_KEY')
+CALORIE_NINJAS_KEY = config('CALORIE_NINJAS_KEY', default='')
 
 
-USE_TZ = True   
+USE_TZ = True
 AI_SERVICE_URL = config('AI_SERVICE_URL', default='http://127.0.0.1:8001')
-AI_SERVICE_SECRET_KEY = config('AI_SERVICE_SECRET_KEY')
+AI_SERVICE_SECRET_KEY = config('AI_SERVICE_SECRET_KEY', default='')
+AI_SERVICE_SECRET_KEYS = config('AI_SERVICE_SECRET_KEYS', default='')
 ENCRYPTION_PRIMARY_KEY = config('ENCRYPTION_PRIMARY_KEY', default='')
 ENCRYPTION_FALLBACK_KEYS = config('ENCRYPTION_FALLBACK_KEYS', default='')
+FIELD_ENCRYPTION_KEYS = [
+    k.strip()
+    for k in config('FIELD_ENCRYPTION_KEYS', default='').split(',')
+    if k.strip()
+]
 ALLOWED_TURNSTILE_HOSTNAMES = [
     h.strip() for h in config('ALLOWED_TURNSTILE_HOSTNAMES', default='localhost,127.0.0.1,nutriplatform.com').split(',') if h.strip()
 ]
@@ -226,8 +294,9 @@ STRIPE_WEBHOOK_SECRET = config('STRIPE_WEBHOOK_SECRET', default='')
 STRIPE_PUBLISHABLE_KEY = config('STRIPE_PUBLISHABLE_KEY', default='')
 PAYMENTS_MODE = config('PAYMENTS_MODE', default='stripe')
 
-if PAYMENTS_MODE == 'fake' and not DEBUG:
-    raise RuntimeError("PAYMENTS_MODE=fake is strictly forbidden when DEBUG is False.")
+# Staged Database Runtime Role Check (Release 3 Warning -> Release 4 Error)
+DB_REQUIRE_RESTRICTED_ROLE = config('DB_REQUIRE_RESTRICTED_ROLE', default=False, cast=bool)
+ALLOW_SUPERUSER_DB_ROLE    = config('ALLOW_SUPERUSER_DB_ROLE', default=False, cast=bool)
 
 
 SPECTACULAR_SETTINGS = {
@@ -238,9 +307,7 @@ SPECTACULAR_SETTINGS = {
 }
 
 
-
-
-GROQ_API_KEY = config('GROQ_API_KEY')
+GROQ_API_KEY = config('GROQ_API_KEY', default='')
 
 # ─── Redis Cache & Rate Limiting Architecture ────────────────────────────────
 REDIS_BASE_URL = config('REDIS_URL', default='redis://127.0.0.1:6379')
@@ -268,10 +335,8 @@ CACHES = {
     }
 }
 RATELIMIT_USE_CACHE = 'ratelimit'
-
-import sys
-TESTING = 'test' in sys.argv
 RATELIMIT_ENABLE = not TESTING
+
 
 # ─── AI Pipeline & Background Queue Configuration ────────────────────────────
 AI_IMAGE_MAX_PIXELS = config('AI_IMAGE_MAX_PIXELS', default=40000000, cast=int)  # 40 Megapixels
