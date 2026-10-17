@@ -25,10 +25,13 @@ COPY . .
 
 # Create media and static directories and ensure permissions
 RUN mkdir -p /app/media /app/staticfiles && \
+    chmod +x /app/entrypoint.sh && \
     chown -R appuser:appuser /app
 
 USER appuser
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "exec gunicorn nutriplatform.wsgi:application --bind 0.0.0.0:${PORT} --workers ${GUNICORN_WORKERS:-2} --threads ${GUNICORN_THREADS:-2} --timeout ${GUNICORN_TIMEOUT:-60} --access-logfile - --error-logfile -"]
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD []
+

@@ -16,7 +16,7 @@ def worst_case_attempt_seconds(settings) -> int:
     )
 
 
-@register(Tags.compatibility)
+@register(Tags.compatibility, "nutriplatform")
 def check_ai_pipeline_settings(app_configs, **kwargs):
     import os
     from django.conf import settings
