@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { buildForwardedHeaders, isCookieSecure } from "@/lib/proxyHeaders";
 
 export const runtime = "nodejs";
 
@@ -79,8 +80,10 @@ async function handleProxyRequest(
   const accessToken = request.cookies.get("access_token")?.value;
   const refreshToken = request.cookies.get("refresh_token")?.value;
 
+  const forwardedHeaders = buildForwardedHeaders(request);
   const headers: Record<string, string> = {
     "X-Requested-With": "XMLHttpRequest",
+    ...forwardedHeaders,
   };
 
   if (accessToken) {
@@ -115,6 +118,7 @@ async function handleProxyRequest(
         headers: {
           "Content-Type": "application/json",
           "X-Requested-With": "XMLHttpRequest",
+          ...forwardedHeaders,
         },
         body: JSON.stringify({ refresh: refreshToken }),
       });
@@ -146,12 +150,12 @@ async function handleProxyRequest(
     clientResponse.headers.set("content-type", respContentType);
   }
 
-  const isProd = process.env.NODE_ENV === "production";
+  const secureCookie = isCookieSecure();
 
   if (newAccessToken) {
     clientResponse.cookies.set("access_token", newAccessToken, {
       httpOnly: true,
-      secure: isProd,
+      secure: secureCookie,
       sameSite: "lax",
       path: "/",
       maxAge: 3600,

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { buildForwardedHeaders } from "@/lib/proxyHeaders";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,7 @@ export async function POST(request: NextRequest) {
     try {
       const djangoBase = getDjangoBaseUrl();
       const logoutUrl = new URL("auth/logout/", djangoBase);
+      const forwardedHeaders = buildForwardedHeaders(request);
 
       await fetch(logoutUrl.toString(), {
         method: "POST",
@@ -25,6 +27,7 @@ export async function POST(request: NextRequest) {
           "Content-Type": "application/json",
           "X-Requested-With": "XMLHttpRequest",
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          ...forwardedHeaders,
         },
         body: JSON.stringify({ refresh: refreshToken }),
       });
@@ -45,3 +48,4 @@ export async function POST(request: NextRequest) {
 
   return response;
 }
+

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { buildForwardedHeaders, isCookieSecure } from "@/lib/proxyHeaders";
 
 export const runtime = "nodejs";
 
@@ -22,12 +23,14 @@ export async function POST(request: NextRequest) {
 
     const djangoBase = getDjangoBaseUrl();
     const refreshUrl = new URL("auth/token/refresh/", djangoBase);
+    const forwardedHeaders = buildForwardedHeaders(request);
 
     const djangoRes = await fetch(refreshUrl.toString(), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Requested-With": "XMLHttpRequest",
+        ...forwardedHeaders,
       },
       body: JSON.stringify({ refresh: refreshToken }),
     });
@@ -44,7 +47,7 @@ export async function POST(request: NextRequest) {
     }
 
     const data = await djangoRes.json();
-    const isProd = process.env.NODE_ENV === "production";
+    const secureCookie = isCookieSecure();
 
     const response = NextResponse.json({
       status: "success",
@@ -53,17 +56,18 @@ export async function POST(request: NextRequest) {
 
     response.cookies.set("access_token", data.access, {
       httpOnly: true,
-      secure: isProd,
+      secure: secureCookie,
       sameSite: "lax",
       path: "/",
       maxAge: 3600,
     });
 
     return response;
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      { status: "error", message: `Token refresh failed: ${String(err)}` },
+      { status: "error", message: "Token refresh failed." },
       { status: 500 }
     );
   }
 }
+

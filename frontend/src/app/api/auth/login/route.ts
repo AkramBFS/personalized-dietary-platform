@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyTurnstileToken } from "@/lib/turnstile";
+import {
+  buildForwardedHeaders,
+  extractTrustedClientIp,
+  isCookieSecure,
+} from "@/lib/proxyHeaders";
 
 export const runtime = "nodejs";
 
@@ -24,10 +29,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Phase 5C: Bot Protection via Cloudflare Turnstile
-    const clientIp =
-      request.headers.get("cf-connecting-ip") ||
-      request.headers.get("x-forwarded-for")?.split(",")[0] ||
-      undefined;
+    const clientIp = extractTrustedClientIp(request);
 
     const turnstileResult = await verifyTurnstileToken(turnstile_token, clientIp);
     if (!turnstileResult.success) {
@@ -44,13 +46,14 @@ export async function POST(request: NextRequest) {
     // Call Django backend login endpoint
     const djangoBase = getDjangoBaseUrl();
     const loginUrl = new URL("auth/login/", djangoBase);
+    const forwardedHeaders = buildForwardedHeaders(request);
 
     const djangoRes = await fetch(loginUrl.toString(), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Requested-With": "XMLHttpRequest",
-        ...(clientIp ? { "X-Forwarded-For": clientIp } : {}),
+        ...forwardedHeaders,
       },
       body: JSON.stringify({ email, password }),
     });
@@ -65,7 +68,7 @@ export async function POST(request: NextRequest) {
     }
 
     const { tokens, user } = djangoData.data;
-    const isProd = process.env.NODE_ENV === "production";
+    const secureCookie = isCookieSecure();
 
     // Create client response containing only user information (never exposing raw JWTs to JS)
     const clientResponse = NextResponse.json({
@@ -78,7 +81,7 @@ export async function POST(request: NextRequest) {
     // Set HttpOnly cookies for JWTs
     clientResponse.cookies.set("access_token", tokens.access, {
       httpOnly: true,
-      secure: isProd,
+      secure: secureCookie,
       sameSite: "lax",
       path: "/",
       maxAge: 3600, // 1 hour
@@ -86,7 +89,7 @@ export async function POST(request: NextRequest) {
 
     clientResponse.cookies.set("refresh_token", tokens.refresh, {
       httpOnly: true,
-      secure: isProd,
+      secure: secureCookie,
       sameSite: "lax",
       path: "/",
       maxAge: 604800, // 7 days
@@ -95,17 +98,18 @@ export async function POST(request: NextRequest) {
     // Set non-sensitive user_role cookie for Next.js 16 proxy.ts routing UX
     clientResponse.cookies.set("user_role", user.role, {
       httpOnly: false,
-      secure: isProd,
+      secure: secureCookie,
       sameSite: "lax",
       path: "/",
       maxAge: 604800,
     });
 
     return clientResponse;
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      { status: "error", message: `Authentication error: ${String(err)}` },
+      { status: "error", message: "Authentication service unavailable." },
       { status: 500 }
     );
   }
 }
+

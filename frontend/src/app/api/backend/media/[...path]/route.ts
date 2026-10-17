@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { buildForwardedHeaders, isCookieSecure } from "@/lib/proxyHeaders";
 
 export const runtime = "nodejs";
 
@@ -47,7 +48,10 @@ async function handleMediaProxyRequest(
   const accessToken = request.cookies.get("access_token")?.value;
   const refreshToken = request.cookies.get("refresh_token")?.value;
 
-  const headers: Record<string, string> = {};
+  const forwardedHeaders = buildForwardedHeaders(request);
+  const headers: Record<string, string> = {
+    ...forwardedHeaders,
+  };
 
   const incomingAuth = request.headers.get("authorization");
   if (incomingAuth) {
@@ -82,6 +86,7 @@ async function handleMediaProxyRequest(
         headers: {
           "Content-Type": "application/json",
           "X-Requested-With": "XMLHttpRequest",
+          ...forwardedHeaders,
         },
         body: JSON.stringify({ refresh: refreshToken }),
       });
@@ -124,11 +129,11 @@ async function handleMediaProxyRequest(
     }
   }
 
-  const isProd = process.env.NODE_ENV === "production";
+  const secureCookie = isCookieSecure();
   if (newAccessToken) {
     clientResponse.cookies.set("access_token", newAccessToken, {
       httpOnly: true,
-      secure: isProd,
+      secure: secureCookie,
       sameSite: "lax",
       path: "/",
       maxAge: 3600,
