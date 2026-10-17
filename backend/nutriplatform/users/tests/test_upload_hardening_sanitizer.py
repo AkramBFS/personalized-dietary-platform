@@ -102,6 +102,17 @@ class ImageSanitizerHardeningTests(_TempMediaMixin, SimpleTestCase):
         self.assertNotIn(b'<script', stored)
         Image.open(io.BytesIO(stored)).verify()
 
+    def test_html_polyglot_appended_to_valid_jpeg_is_accepted_and_stripped(self):
+        payload = b'<html><script>alert(document.cookie)</script></html>'
+        raw = _jpeg_with_exif(gps=False, orientation=1) + payload
+        self.assertIn(b'<script', raw)
+        upload = SimpleUploadedFile('poly.jpg', raw, content_type='image/jpeg')
+        path = validate_and_sanitize_image(upload, destination_prefix='profiles/test')
+        stored = self.stored_bytes(path)
+        self.assertNotIn(b'<script', stored)
+        self.assertNotIn(b'<html>', stored)
+        Image.open(io.BytesIO(stored)).verify()
+
     def test_client_filename_never_used_in_stored_path(self):
         upload = SimpleUploadedFile('../../etc/passwd<script>.png', _png_bytes(), content_type='image/png')
         path = validate_and_sanitize_image(upload, destination_prefix='profiles/clients')

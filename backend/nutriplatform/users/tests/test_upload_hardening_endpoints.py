@@ -85,6 +85,31 @@ class CertificationUploadTests(_TempMediaMixin, SimpleTestCase):
         with self.assertRaises(ValidationError):
             validate_and_sanitize_certification(self._up('c.pdf', _pdf_bytes(open_action_dict=True)))
 
+    def test_pdf_with_normal_hyperlink_action_accepted(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, TextStringObject
+        w = PdfWriter()
+        page = w.add_blank_page(200, 200)
+        action = DictionaryObject({
+            NameObject('/Type'): NameObject('/Action'),
+            NameObject('/S'): NameObject('/URI'),
+            NameObject('/URI'): TextStringObject('https://example.com/license'),
+        })
+        annot = DictionaryObject({
+            NameObject('/Type'): NameObject('/Annot'),
+            NameObject('/Subtype'): NameObject('/Link'),
+            NameObject('/Rect'): ArrayObject([NumberObject(0), NumberObject(0), NumberObject(50), NumberObject(20)]),
+            NameObject('/A'): w._add_object(action),
+        })
+        page[NameObject('/Annots')] = ArrayObject([w._add_object(annot)])
+        buf = io.BytesIO()
+        w.write(buf)
+        raw = buf.getvalue()
+        self.assertIn(b'/Action', raw)
+        self.assertIn(b'/URI', raw)
+        path = validate_and_sanitize_certification(self._up('hyperlink.pdf', raw))
+        self.assertRegex(path, rf'^certifications/{UUID_RE}\.pdf$')
+
     def test_encrypted_pdf_rejected(self):
         with self.assertRaises(ValidationError):
             validate_and_sanitize_certification(self._up('c.pdf', _pdf_bytes(encrypt=True)))

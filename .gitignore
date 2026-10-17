@@ -120,6 +120,9 @@ dist
 db.sqlite3
 backend/nutriplatform/media/
 !frontend/src/app/api/backend/media/
+**/media_backup_*/
+**/media_quarantine_*/
+**/media_migration_mapping_*.json
 
 # vitepress cache directory
 **/.vitepress/cache

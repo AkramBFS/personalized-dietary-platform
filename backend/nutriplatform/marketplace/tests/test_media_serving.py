@@ -228,19 +228,28 @@ class AuthoritativeMediaServeViewTests(TestCase):
                 resp = self.api.get('/media/certifications/nutri1_cert.pdf')
                 self.assertEqual(resp.status_code, 401, f"Failed on DEBUG={debug_val}")
 
-    def test_path_traversal_attempts_rejected(self):
-        traversals = [
-            '/media/..%2f..%2fetc/passwd',
-            '/media/%2e%2e/%2e%2e/file.jpg',
-            '/media/%5c..%5cfile.jpg',
-            '/media/profiles/nutritionists/..\\..\\c1_avatar.jpg',
-            '/media/profiles/nutritionists/test%00.jpg',
-            '/media/C:/Windows/System32/cmd.exe',
-            '/media///etc/passwd',
-        ]
-        for path in traversals:
+    def test_traversal_encoded_dot_dot_rejected(self):
+        for path in ('/media/..%2f..%2fetc/passwd', '/media/%2e%2e/%2e%2e/file.jpg'):
             resp = self.api.get(path)
             self.assertIn(resp.status_code, (400, 404), f"Path {path} did not reject with 400/404")
+
+    def test_traversal_encoded_backslash_rejected(self):
+        resp = self.api.get('/media/%5c..%5cfile.jpg')
+        self.assertEqual(resp.status_code, 400)
+
+    def test_traversal_backslash_rejected(self):
+        resp = self.api.get('/media/profiles/nutritionists/..\\..\\c1_avatar.jpg')
+        self.assertEqual(resp.status_code, 400)
+
+    def test_traversal_null_byte_rejected(self):
+        for path in ('/media/profiles/nutritionists/test%00.jpg', '/media/profiles/nutritionists/test\x00.jpg'):
+            resp = self.api.get(path)
+            self.assertEqual(resp.status_code, 400, f"Path {path!r} did not reject with 400")
+
+    def test_traversal_absolute_path_rejected(self):
+        for path in ('/media/C:/Windows/System32/cmd.exe', '/media///etc/passwd'):
+            resp = self.api.get(path)
+            self.assertEqual(resp.status_code, 400, f"Path {path} did not reject with 400")
 
     def test_symlink_rejection(self):
         outside_file = Path(tempfile.gettempdir()) / 'outside_secret.jpg'
@@ -268,6 +277,19 @@ class AuthoritativeMediaServeViewTests(TestCase):
             target.unlink(missing_ok=True)
 
     # ── Restricted Role Verification under nutriplatform_app ─────────────────
+    def test_restricted_role_other_client_avatar_gets_403(self):
+        if connection.vendor != 'postgresql':
+            self.skipTest("PostgreSQL specific test for SET ROLE nutriplatform_app.")
+
+        with connection.cursor() as cursor:
+            try:
+                cursor.execute("SET ROLE nutriplatform_app;")
+                self.api.force_authenticate(user=self.user_client2)
+                resp = self.api.get('/media/profiles/clients/c1_avatar.jpg')
+                self.assertEqual(resp.status_code, 403)
+            finally:
+                cursor.execute("RESET ROLE;")
+
     def test_media_serve_under_restricted_role(self):
         if connection.vendor != 'postgresql':
             self.skipTest("PostgreSQL specific test for SET ROLE nutriplatform_app.")
@@ -277,30 +299,22 @@ class AuthoritativeMediaServeViewTests(TestCase):
                 cursor.execute("SET ROLE nutriplatform_app;")
                 # Test avatar check for owner -> 200
                 self.api.force_authenticate(user=self.user_client1)
-                cursor.execute("SET LOCAL app.current_user_id = %s;", [str(self.user_client1.id)])
-                cursor.execute("SET LOCAL app.is_staff = 'false';")
                 resp = self.api.get('/media/profiles/clients/c1_avatar.jpg')
                 self.assertEqual(resp.status_code, 200)
 
                 # Test avatar check for unassigned client 2 -> 403
                 self.api.force_authenticate(user=self.user_client2)
-                cursor.execute("SET LOCAL app.current_user_id = %s;", [str(self.user_client2.id)])
-                cursor.execute("SET LOCAL app.is_staff = 'false';")
                 resp = self.api.get('/media/profiles/clients/c1_avatar.jpg')
                 self.assertEqual(resp.status_code, 403)
 
                 # Test certification check for owner -> 200
                 self.api.force_authenticate(user=self.user_nutri1)
-                cursor.execute("SET LOCAL app.current_user_id = %s;", [str(self.user_nutri1.id)])
-                cursor.execute("SET LOCAL app.is_staff = 'false';")
                 resp = self.api.get('/media/certifications/nutri1_cert.pdf')
                 self.assertEqual(resp.status_code, 200)
                 self.assertEqual(resp['Content-Disposition'], 'attachment; filename="certification.pdf"')
 
                 # Test certification check for other nutritionist 2 -> 403
                 self.api.force_authenticate(user=self.user_nutri2)
-                cursor.execute("SET LOCAL app.current_user_id = %s;", [str(self.user_nutri2.id)])
-                cursor.execute("SET LOCAL app.is_staff = 'false';")
                 resp = self.api.get('/media/certifications/nutri1_cert.pdf')
                 self.assertEqual(resp.status_code, 403)
             finally:

@@ -19,6 +19,8 @@ from nutritionist.models import Nutritionist
 from marketplace.models import Plan
 from community.models import Post
 from utils.upload_security import (
+    LEGACY_ALLOWED_FORMATS,
+    sanitize_image_bytes,
     validate_and_sanitize_image,
     validate_and_sanitize_certification,
 )
@@ -46,6 +48,19 @@ def is_uuid_filename(filename: str) -> bool:
     return bool(UUID_HEX_PATTERN.match(filename) or UUID_DASH_PATTERN.match(filename))
 
 
+def _resolve_output_base(media_root: Path, explicit_dir: str | None) -> Path:
+    if explicit_dir:
+        return Path(explicit_dir).resolve()
+    configured = getattr(settings, 'MEDIA_AUDIT_OUTPUT_DIR', None)
+    if configured:
+        return Path(configured).resolve()
+    # If media_root is inside the git repo (backend/nutriplatform/media), default outside the repo tree
+    for parent in media_root.parents:
+        if (parent / '.git').exists():
+            return (parent.parent / 'nutriplatform_media_audit').resolve()
+    return media_root.parent.resolve()
+
+
 class Command(BaseCommand):
     help = "Audits and sanitizes media files, reporting legacy names, missing files, corrupt files, and distinct URL prefixes."
 
@@ -56,13 +71,21 @@ class Command(BaseCommand):
             default=False,
             help='Execute re-encoding, UUID renaming, DB migration, and move corrupted files.',
         )
+        parser.add_argument(
+            '--output-dir',
+            type=str,
+            default=None,
+            help='Base directory for backup, quarantine, and mapping JSON (defaults outside git repo).',
+        )
 
     def handle(self, *args, **options):
         apply_changes = options['apply']
         dry_run = not apply_changes
         media_root = Path(settings.MEDIA_ROOT).resolve()
+        output_base = _resolve_output_base(media_root, options.get('output_dir'))
 
-        self.stdout.write(self.style.NOTICE(f"Media Root: {media_root}"))
+        self.stdout.write(self.style.NOTICE(f"Media Root:  {media_root}"))
+        self.stdout.write(self.style.NOTICE(f"Output Base: {output_base}"))
         self.stdout.write(self.style.NOTICE(f"Execution Mode: {'APPLY' if apply_changes else 'DRY-RUN (Audit Only)'}\n"))
 
         # -------------------------------------------------------------
@@ -112,10 +135,8 @@ class Command(BaseCommand):
 
                 # Check existence on disk
                 if clean_url in DEFAULT_ASSETS:
-                    # Default asset check
                     full_path = media_root / clean_url
                     if not full_path.exists():
-                        # Default assets might be virtual or in static
                         pass
                 else:
                     full_path = media_root / clean_url
@@ -129,6 +150,7 @@ class Command(BaseCommand):
         non_uuid_files = []
         corrupt_files = []
         orphaned_files = []
+        gif_files_plan = []
 
         # Directories to ignore
         ignore_dirs = {'.git', 'quarantine', 'corrupted', '__pycache__'}
@@ -183,10 +205,23 @@ class Command(BaseCommand):
                         else:
                             try:
                                 with Image.open(fpath) as img:
+                                    fmt = (img.format or '').upper()
+                                    mode = img.mode
+                                    size = img.size
+                                    n_frames = getattr(img, 'n_frames', 1)
                                     img.verify()
-                                # Verify closes or invalidates the fp; reopen to test transpose / load
                                 with Image.open(fpath) as img:
                                     img.load()
+                                if fmt == 'GIF' or ext == '.gif':
+                                    ref_recs = [r for r in db_records if r['clean_url'] == rel_path]
+                                    gif_files_plan.append({
+                                        'rel_path': rel_path,
+                                        'format': fmt,
+                                        'mode': mode,
+                                        'size': size,
+                                        'n_frames': n_frames,
+                                        'db_refs': ref_recs,
+                                    })
                             except Exception as e:
                                 file_status = 'corrupt'
                                 file_error = f'Pillow error: {str(e)}'
@@ -250,6 +285,19 @@ class Command(BaseCommand):
         if len(orphaned_files) > 20:
             self.stdout.write(f"   ... and {len(orphaned_files) - 20} more.")
 
+        self.stdout.write(f"\n6. LEGACY GIF FILES ON DISK ({len(gif_files_plan)} found):")
+        for g in sorted(gif_files_plan, key=lambda x: x['rel_path']):
+            if g['db_refs']:
+                refs_str = ", ".join(f"{r['model']}#{r['id']}.{r['field']}" for r in g['db_refs'])
+                plan_str = f"CONVERT_GIF_TO_PNG (first frame -> <uuid4hex>.png, update DB [{refs_str}], backup original)"
+            else:
+                plan_str = "ORPHANED_GIF (valid legacy GIF, not referenced by any DB row; skipped by DB migration)"
+            self.stdout.write(
+                f"   - {g['rel_path']}: format={g['format']} mode={g['mode']} size={g['size']} frames={g['n_frames']} -> {plan_str}"
+            )
+        if not gif_files_plan:
+            self.stdout.write("   (None)")
+
         self.stdout.write(f"\nSUMMARY STATISTICS:")
         self.stdout.write(f"   - Total DB media references: {len(db_records)}")
         self.stdout.write(f"   - Total files on disk:       {len(disk_files)}")
@@ -257,6 +305,7 @@ class Command(BaseCommand):
         self.stdout.write(f"   - Corrupt/invalid files:     {len(corrupt_files)}")
         self.stdout.write(f"   - Missing files (in DB):     {len(missing_db_files)}")
         self.stdout.write(f"   - Orphaned files (on disk):  {len(orphaned_files)}")
+        self.stdout.write(f"   - Legacy GIF files on disk:  {len(gif_files_plan)}")
 
         # -------------------------------------------------------------
         # 4. Apply Operations (only if --apply)
@@ -267,9 +316,10 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.NOTICE("\n--- EXECUTING SANITIZATION & MIGRATION (--apply) ---"))
         now_ts = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-        backup_dir = media_root.parent / f"media_backup_{now_ts}"
-        quarantine_dir = media_root.parent / f"media_quarantine_{now_ts}"
-        mapping_file = media_root.parent / f"media_migration_mapping_{now_ts}.json"
+        output_base.mkdir(parents=True, exist_ok=True)
+        backup_dir = output_base / f"media_backup_{now_ts}"
+        quarantine_dir = output_base / f"media_quarantine_{now_ts}"
+        mapping_file = output_base / f"media_migration_mapping_{now_ts}.json"
 
         quarantine_dir.mkdir(parents=True, exist_ok=True)
         backup_dir.mkdir(parents=True, exist_ok=True)
@@ -338,37 +388,16 @@ class Command(BaseCommand):
                     new_bytes = raw_bytes
                     action = 'rename_uuid_pdf'
                 else:
-                    # Sanitize and re-encode image (convert GIF to PNG, strip EXIF/XMP)
                     try:
-                        with Image.open(io.BytesIO(raw_bytes)) as img:
-                            img.seek(0)
-                            is_gif = (ext == '.gif' or (img.format or '').upper() == 'GIF')
-                            if is_gif:
-                                img = img.convert('RGBA') if img.mode in ('RGBA', 'LA', 'P') else img.convert('RGB')
-                                target_format = 'PNG'
-                                target_ext = '.png'
-                                action = 'convert_gif_to_png'
-                            else:
-                                target_format = 'PNG' if ext == '.png' else 'JPEG'
-                                target_ext = '.png' if target_format == 'PNG' else '.jpg'
-                                target_mode = 'RGB' if target_format == 'JPEG' else (img.mode if img.mode in ('RGB', 'RGBA', 'L') else 'RGB')
-                                img = img.convert(target_mode)
-                                action = 'reencode_strip_exif'
-
-                            img = ImageOps.exif_transpose(img)
-                            clean = Image.frombytes(img.mode, img.size, img.tobytes())
-
-                            new_filename = f"{uuid.uuid4().hex}{target_ext}"
-                            new_relpath = f"{prefix}/{new_filename}" if prefix != '.' else new_filename
-                            new_path = media_root / new_relpath
-                            new_path.parent.mkdir(parents=True, exist_ok=True)
-
-                            buf = io.BytesIO()
-                            save_kwargs = {'quality': 85, 'optimize': True} if target_format == 'JPEG' else {'optimize': True}
-                            clean.save(buf, format=target_format, **save_kwargs)
-                            new_bytes = buf.getvalue()
-                            with open(new_path, 'wb') as out_f:
-                                out_f.write(new_bytes)
+                        sanitized = sanitize_image_bytes(raw_bytes, allowed_formats=LEGACY_ALLOWED_FORMATS)
+                        action = 'convert_gif_to_png' if sanitized.source_format == 'GIF' else 'reencode_strip_exif'
+                        new_filename = f"{uuid.uuid4().hex}.{sanitized.ext}"
+                        new_relpath = f"{prefix}/{new_filename}" if prefix != '.' else new_filename
+                        new_path = media_root / new_relpath
+                        new_path.parent.mkdir(parents=True, exist_ok=True)
+                        new_bytes = sanitized.data
+                        with open(new_path, 'wb') as out_f:
+                            out_f.write(new_bytes)
                     except Exception as err:
                         self.stdout.write(self.style.ERROR(f"Failed to sanitize {clean_url}: {err}"))
                         continue
