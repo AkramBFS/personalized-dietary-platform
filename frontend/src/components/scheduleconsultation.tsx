@@ -19,6 +19,7 @@ import { format, addDays, isSameDay, startOfDay } from "date-fns";
 import { cn } from "@/lib/utils";
 import {
   createCheckoutSession,
+  extractCheckoutErrorMessage,
   getNutritionistAvailability,
   getNutritionistProfile,
   MarketplaceNutritionistProfile,
@@ -288,14 +289,11 @@ export default function ScheduleConsultation({
 
         router.push(buildPaymentUrl(session.checkout_id));
       } catch (checkoutIssue) {
-        console.error(
-          "Failed to create consultation checkout session",
-          checkoutIssue,
-        );
         setCheckoutError(
-          checkoutIssue instanceof Error
-            ? checkoutIssue.message
-            : "Failed to create checkout session. Please try again.",
+          extractCheckoutErrorMessage(
+            checkoutIssue,
+            "Failed to create checkout session. Please try again.",
+          ),
         );
         setIsRedirectingToPayment(false);
       }

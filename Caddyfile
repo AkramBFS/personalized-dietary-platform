@@ -13,12 +13,12 @@
 # - `header_up X-Forwarded-For {remote_host}` unconditionally overwrites any
 #   client-supplied X-Forwarded-For header with the direct TCP peer IP.
 # - `header_up -CF-Connecting-IP` strips any client-supplied Cloudflare IP header.
-# - `request_body { max_size 10MB }` enforces the 10 MB upload ceiling at the edge.
+# - `request_body { max_size 12MB }` enforces the 12 MB upload ceiling at the edge (10 MB file + multipart fields).
 # =============================================================================
 
 {$CADDY_SITE_ADDRESS::80} {
 	request_body {
-		max_size 10MB
+		max_size 12MB
 	}
 
 	reverse_proxy frontend:3000 {

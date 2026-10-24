@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Card,
   CardHeader,
@@ -11,8 +12,9 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/label";
-import { Loader2, User, Save, Activity, Camera } from "lucide-react";
+import { ArrowLeft, Loader2, User, Save, Activity, Camera } from "lucide-react";
 import { toast } from "sonner";
+import { getCookie, getSessionUser } from "@/lib/auth";
 import {
   ClientProfile,
   getClientProfile,
@@ -52,8 +54,17 @@ function optionValue(item: LookupItem): string {
   return item.value ?? item.name ?? item.label ?? String(item.id);
 }
 
+export function getRoleDashboardPath(role?: string | null): string {
+  if (role === "high_admin") return "/admin";
+  if (role === "nutritionist") return "/nutritionist";
+  return "/client";
+}
+
 export default function ProfilePage() {
   const [profile, setProfile] = useState<ClientProfile | null>(null);
+  const [dashboardHref, setDashboardHref] = useState<string>(() =>
+    getRoleDashboardPath(getCookie("user_role") ?? getSessionUser()?.role),
+  );
   const [countries, setCountries] = useState<LookupItem[]>([]);
   const [goals, setGoals] = useState<LookupItem[]>([]);
   const [activityLevels, setActivityLevels] = useState<LookupItem[]>([]);
@@ -190,6 +201,12 @@ export default function ProfilePage() {
     }
   };
 
+  useEffect(() => {
+    setDashboardHref(
+      getRoleDashboardPath(getCookie("user_role") ?? getSessionUser()?.role),
+    );
+  }, []);
+
   if (loading) {
     return (
       <div className="flex justify-center p-12">
@@ -200,21 +217,37 @@ export default function ProfilePage() {
 
   if (!profile) {
     return (
-      <div className="p-12 text-center text-sm text-muted-foreground">
-        Profile unavailable.
+      <div className="mx-auto max-w-4xl space-y-6 p-12">
+        <div className="flex items-center gap-4">
+          <Button variant="ghost" asChild className="p-2">
+            <Link href={dashboardHref} aria-label="Back to dashboard">
+              <ArrowLeft className="h-5 w-5" />
+            </Link>
+          </Button>
+          <span className="text-sm text-muted-foreground">
+            Profile unavailable.
+          </span>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="mx-auto max-w-4xl space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight text-foreground">
-          User Profile
-        </h1>
-        <p className="text-muted-foreground">
-          Manage your health metrics and profile details.
-        </p>
+      <div className="flex items-center gap-4">
+        <Button variant="ghost" asChild className="p-2">
+          <Link href={dashboardHref} aria-label="Back to dashboard">
+            <ArrowLeft className="h-5 w-5" />
+          </Link>
+        </Button>
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+            User Profile
+          </h1>
+          <p className="text-muted-foreground">
+            Manage your health metrics and profile details.
+          </p>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-8 md:grid-cols-3">

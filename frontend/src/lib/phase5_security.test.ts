@@ -232,6 +232,162 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
       expect(body.error_code).toBe("TOO_MANY_REQUESTS");
       expect(body.message).toContain("Account temporarily locked");
     });
+
+    it("allows anonymous GET to /marketplace, plan detail, and /consultations/nutritionists in proxy.ts while redirecting /client dashboards to /login", async () => {
+      const { proxy, config } = await import("../proxy");
+
+      for (const publicPath of [
+        "/marketplace",
+        "/marketplace/12-mediterranean-reset",
+        "/consultations/nutritionists",
+        "/consultations/nutritionists/7",
+      ]) {
+        const req = new NextRequest(`http://localhost:3000${publicPath}`, {
+          method: "GET",
+        });
+        const res = proxy(req);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("location")).toBeNull();
+      }
+
+      expect(config.matcher).not.toContain("/marketplace/:path*");
+      expect(config.matcher).not.toContain("/consultations/nutritionists/:path*");
+
+      for (const protectedPath of [
+        "/client",
+        "/client/profile",
+        "/client/subscription",
+        "/nutritionist",
+        "/admin",
+      ]) {
+        const req = new NextRequest(`http://localhost:3000${protectedPath}`, {
+          method: "GET",
+        });
+        const res = proxy(req);
+        expect(res.status).toBe(307);
+        expect(res.headers.get("location")).toBe("http://localhost:3000/login");
+      }
+    });
+
+    it("allows anonymous GET to public marketplace/lookup BFF API routes without cookies and rejects protected BFF routes with 401", async () => {
+      const { GET: bffGet, isPublicBffRequest } = await import(
+        "../app/api/backend/[...path]/route"
+      );
+      const { GET: previewGet } = await import(
+        "../app/api/marketplace/plans/[id]/preview/route"
+      );
+
+      expect(isPublicBffRequest("GET", "marketplace/plans")).toBe(true);
+      expect(isPublicBffRequest("GET", "marketplace/plans/5")).toBe(true);
+      expect(isPublicBffRequest("GET", "marketplace/nutritionists")).toBe(true);
+      expect(isPublicBffRequest("GET", "marketplace/nutritionists/3")).toBe(true);
+      expect(isPublicBffRequest("GET", "marketplace/nutritionists/3/availability")).toBe(true);
+      expect(isPublicBffRequest("GET", "lookup/specializations")).toBe(true);
+      expect(isPublicBffRequest("GET", "client/profile")).toBe(false);
+
+      global.fetch = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes("marketplace/plans/5/")) {
+          return new Response(
+            JSON.stringify({
+              status: "success",
+              data: {
+                id: 5,
+                title: "Public Plan",
+                content_json: [{ day_index: 1 }, { day_index: 2 }],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ status: "success", data: { results: [] } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      });
+
+      const plansReq = new NextRequest(
+        "http://localhost:3000/api/backend/marketplace/plans",
+        { method: "GET" },
+      );
+      const plansRes = await bffGet(plansReq, {
+        params: Promise.resolve({ path: ["marketplace", "plans"] }),
+      });
+      expect(plansRes.status).toBe(200);
+
+      const nutritionistsReq = new NextRequest(
+        "http://localhost:3000/api/backend/marketplace/nutritionists",
+        { method: "GET" },
+      );
+      const nutritionistsRes = await bffGet(nutritionistsReq, {
+        params: Promise.resolve({ path: ["marketplace", "nutritionists"] }),
+      });
+      expect(nutritionistsRes.status).toBe(200);
+
+      const previewReq = new NextRequest(
+        "http://localhost:3000/api/marketplace/plans/5/preview",
+        { method: "GET" },
+      );
+      const previewRes = await previewGet(previewReq, {
+        params: Promise.resolve({ id: "5" }),
+      });
+      expect(previewRes.status).toBe(200);
+      const previewBody = await previewRes.json();
+      expect(previewBody.content_json).toHaveLength(1);
+
+      // Protected BFF route without cookies is rejected with 401 at the BFF edge
+      const profileReq = new NextRequest(
+        "http://localhost:3000/api/backend/client/profile",
+        { method: "GET" },
+      );
+      const profileRes = await bffGet(profileReq, {
+        params: Promise.resolve({ path: ["client", "profile"] }),
+      });
+      expect(profileRes.status).toBe(401);
+    });
+
+    it("resolves role-aware dashboard back-arrow target on client profile page", async () => {
+      const { getRoleDashboardPath } = await import(
+        "../app/(main)/(dashboards)/client/profile/page"
+      );
+      expect(getRoleDashboardPath("client")).toBe("/client");
+      expect(getRoleDashboardPath("nutritionist")).toBe("/nutritionist");
+      expect(getRoleDashboardPath("high_admin")).toBe("/admin");
+      expect(getRoleDashboardPath(undefined)).toBe("/client");
+    });
+
+    it("surfaces a clear payments unavailable message when createCheckoutSession receives 503 PAYMENTS_UNAVAILABLE", async () => {
+      const apiModule = await import("./api");
+      const {
+        createCheckoutSession,
+        extractCheckoutErrorMessage,
+        PAYMENTS_UNAVAILABLE_MESSAGE,
+      } = apiModule;
+
+      const axios503Error = Object.assign(
+        new Error("Request failed with status code 503"),
+        {
+          isAxiosError: true,
+          response: {
+            status: 503,
+            data: {
+              status: "error",
+              code: "PAYMENTS_UNAVAILABLE",
+              message: "Payment processing is currently unavailable.",
+            },
+          },
+        },
+      );
+
+      expect(extractCheckoutErrorMessage(axios503Error)).toBe(
+        PAYMENTS_UNAVAILABLE_MESSAGE,
+      );
+
+      vi.spyOn(apiModule.default, "post").mockRejectedValueOnce(axios503Error);
+
+      await expect(
+        createCheckoutSession({ item_type: "SUBSCRIPTION", item_id: 1 }),
+      ).rejects.toThrow(PAYMENTS_UNAVAILABLE_MESSAGE);
+    });
   });
 });
 

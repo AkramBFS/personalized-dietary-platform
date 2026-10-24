@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   createCheckoutSession,
+  extractCheckoutErrorMessage,
   getMarketplacePlanPreview,
   getNutritionistProfile,
   MarketplaceNutritionistProfile,
@@ -189,14 +190,11 @@ export default function SingleMarketPlacePlanComponent({ slug }: PlanProps) {
       });
       router.push(buildPaymentUrl(session.checkout_id));
     } catch (checkoutIssue) {
-      console.error(
-        "Failed to create marketplace checkout session",
-        checkoutIssue,
-      );
       setCheckoutError(
-        checkoutIssue instanceof Error
-          ? checkoutIssue.message
-          : "Failed to initialize checkout. Please try again.",
+        extractCheckoutErrorMessage(
+          checkoutIssue,
+          "Failed to initialize checkout. Please try again.",
+        ),
       );
       setIsStartingCheckout(false);
     }

@@ -354,6 +354,155 @@ class ScopedThrottlingAndFailOpenTests(TestCase):
         self.assertNotIn(status.HTTP_429_TOO_MANY_REQUESTS, status_codes)
         self.assertEqual(status_codes.count(status.HTTP_400_BAD_REQUEST), 200)
 
+    @override_settings(
+        RATELIMIT_ENABLE=True,
+        AXES_ENABLED=False,
+        THROTTLE_RATE_LOGIN_IP="20/hour",
+        THROTTLE_RATE_LOGIN_ACCOUNT="100/minute",
+    )
+    def test_login_ip_throttle_blocks_21st_attempt_per_hour_from_single_ip_across_different_usernames(self):
+        """
+        Browser Pass Item 4: LoginIPThrottle (20/hour) blocks the 21st login attempt/hour
+        from one IP across 21 different usernames/emails.
+        """
+        cache.clear()
+        api_client = APIClient()
+        login_url = "/api/v1/auth/login/"
+        ip = "198.51.100.88"
+
+        for idx in range(20):
+            resp = api_client.post(
+                login_url,
+                {
+                    "email": f"distinct_user_{idx}@example.com",
+                    "password": "WrongPassword123!",
+                },
+                format="json",
+                REMOTE_ADDR=ip,
+            )
+            self.assertEqual(
+                resp.status_code,
+                status.HTTP_401_UNAUTHORIZED,
+                f"Attempt {idx + 1} from {ip} should not be throttled yet",
+            )
+
+        resp_21 = api_client.post(
+            login_url,
+            {
+                "email": "distinct_user_20@example.com",
+                "password": "WrongPassword123!",
+            },
+            format="json",
+            REMOTE_ADDR=ip,
+        )
+        self.assertEqual(resp_21.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    @override_settings(
+        RATELIMIT_ENABLE=False,
+        TESTING=True,
+        PAYMENTS_MODE="fake",
+        STRIPE_SECRET_KEY="",
+    )
+    def test_client_cannot_forge_demo_seeded_marker_through_any_checkout_endpoint(self):
+        """
+        Browser Pass Item 4: A client cannot forge the demo_seeded marker through any
+        checkout endpoint (/api/v1/checkout/create/, /api/v1/checkout/session/,
+        /api/v1/marketplace/checkout/session/) across SUBSCRIPTION, MEAL_PLAN, and CONSULTATION.
+        """
+        import datetime
+        from client.models import Client
+        from nutritionist.models import Nutritionist
+        from marketplace.models import Plan, CheckoutSession
+
+        client_user = User.objects.create_user(
+            username="forger_client",
+            email="forger_client@example.com",
+            password="Password123!",
+            role="client",
+            is_active=True,
+        )
+        Client.objects.create(user=client_user, is_premium=False)
+
+        nutri_user = User.objects.create_user(
+            username="target_nutri",
+            email="target_nutri@example.com",
+            password="Password123!",
+            role="nutritionist",
+            is_active=True,
+        )
+        nutritionist = Nutritionist.objects.create(
+            user=nutri_user,
+            approval_status="approved",
+            consultation_price=45.0,
+        )
+        plan = Plan.objects.create(
+            creator=nutritionist,
+            title="Verified Plan",
+            description="Plan desc",
+            plan_type="public-predefined",
+            status="approved",
+            price=29.99,
+            duration_days=7,
+            content_json=[],
+        )
+
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        api_client = APIClient()
+        access_token = str(RefreshToken.for_user(client_user).access_token)
+        api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
+
+        forged_meta = {
+            "demo_seeded": True,
+            "source": "seed_demo_accounts",
+            "appointment_date": (datetime.date.today() + datetime.timedelta(days=5)).isoformat(),
+            "start_time": "10:00",
+            "end_time": "11:00",
+            "consultation_type": "advice_only",
+        }
+
+        endpoints_and_payloads = [
+            (
+                "/api/v1/checkout/create/",
+                {
+                    "item_type": "SUBSCRIPTION",
+                    "item_id": 1,
+                    "demo_seeded": True,
+                    "metadata": forged_meta,
+                },
+            ),
+            (
+                "/api/v1/checkout/session/",
+                {
+                    "item_type": "MEAL_PLAN",
+                    "item_id": plan.id,
+                    "demo_seeded": True,
+                    "metadata": forged_meta,
+                },
+            ),
+            (
+                "/api/v1/marketplace/checkout/session/",
+                {
+                    "item_type": "CONSULTATION",
+                    "item_id": nutritionist.nutritionist_id,
+                    "demo_seeded": True,
+                    "metadata": forged_meta,
+                },
+            ),
+        ]
+
+        for endpoint, payload in endpoints_and_payloads:
+            resp = api_client.post(endpoint, payload, format="json")
+            self.assertEqual(
+                resp.status_code,
+                status.HTTP_201_CREATED,
+                f"Expected 201 on {endpoint} ({payload['item_type']}), got {resp.status_code}: {resp.data}",
+            )
+            checkout_id = resp.data["data"]["checkout_id"]
+            session = CheckoutSession.objects.get(checkout_id=checkout_id)
+            self.assertNotIn("demo_seeded", session.metadata or {})
+            self.assertNotEqual((session.metadata or {}).get("source"), "seed_demo_accounts")
+
     @override_settings(RATELIMIT_ENABLE=True, THROTTLE_RATE_MEDIA_SERVING="3/minute")
     def test_media_serving_throttle_returns_429_when_rate_exceeded(self):
         cache.clear()

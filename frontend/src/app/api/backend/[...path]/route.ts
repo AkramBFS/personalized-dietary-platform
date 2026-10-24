@@ -11,6 +11,40 @@ const getDjangoBaseUrl = () => {
   return url.endsWith("/") ? url : `${url}/`;
 };
 
+export const PUBLIC_BFF_GET_PATTERNS: readonly RegExp[] = [
+  /^marketplace\/plans(?:\/\d+)?$/,
+  /^marketplace\/nutritionists(?:\/\d+(?:\/availability)?)?$/,
+  /^lookup\/(?:countries|goals|specializations|languages|activity-levels|diets|client\/subscriptions\/pricing)$/,
+  /^client\/subscriptions\/pricing$/,
+  /^nutritionist\/languages$/,
+  /^blog(?:\/\d+)?$/,
+  /^posts$/,
+  /^health\/(?:live|redis)$/,
+];
+
+export const PUBLIC_BFF_POST_PATHS: readonly string[] = [
+  "auth/register/client",
+  "auth/register/nutritionist",
+  "auth/login",
+  "auth/token/refresh",
+  "auth/logout",
+];
+
+export function isPublicBffRequest(method: string, subpath: string): boolean {
+  const upperMethod = method.toUpperCase();
+  const normalized = subpath.replace(/^\/+|\/+$/g, "");
+  if (upperMethod === "OPTIONS") {
+    return true;
+  }
+  if (upperMethod === "GET" || upperMethod === "HEAD") {
+    return PUBLIC_BFF_GET_PATTERNS.some((pattern) => pattern.test(normalized));
+  }
+  if (upperMethod === "POST") {
+    return PUBLIC_BFF_POST_PATHS.includes(normalized);
+  }
+  return false;
+}
+
 export function validateCsrf(request: NextRequest): boolean {
   const method = request.method.toUpperCase();
   if (["GET", "HEAD", "OPTIONS"].includes(method)) {
@@ -79,6 +113,19 @@ async function handleProxyRequest(
 
   const accessToken = request.cookies.get("access_token")?.value;
   const refreshToken = request.cookies.get("refresh_token")?.value;
+  const incomingAuth = request.headers.get("authorization");
+  const method = request.method.toUpperCase();
+  const isPublicRoute = isPublicBffRequest(method, subpath);
+
+  if (!accessToken && !refreshToken && !incomingAuth && !isPublicRoute) {
+    return NextResponse.json(
+      {
+        status: "error",
+        message: "Authentication credentials were not provided.",
+      },
+      { status: 401 }
+    );
+  }
 
   const forwardedHeaders = buildForwardedHeaders(request);
   const headers: Record<string, string> = {
@@ -86,7 +133,9 @@ async function handleProxyRequest(
     ...forwardedHeaders,
   };
 
-  if (accessToken) {
+  if (incomingAuth) {
+    headers["Authorization"] = incomingAuth;
+  } else if (accessToken) {
     headers["Authorization"] = `Bearer ${accessToken}`;
   }
 
@@ -95,7 +144,6 @@ async function handleProxyRequest(
     headers["Content-Type"] = contentType;
   }
 
-  const method = request.method.toUpperCase();
   let body: ArrayBuffer | undefined = undefined;
   if (!["GET", "HEAD"].includes(method)) {
     body = await request.arrayBuffer();
@@ -108,6 +156,7 @@ async function handleProxyRequest(
   });
 
   let newAccessToken: string | null = null;
+  let clearedStaleCookies = false;
 
   // Auto token refresh if upstream returned 401
   if (upstreamResponse.status === 401 && refreshToken) {
@@ -135,8 +184,25 @@ async function handleProxyRequest(
         });
       }
     } catch {
-      // Refresh error ignored; will return upstreamResponse
+      // Refresh error ignored; will fall through
     }
+  }
+
+  // If a public GET/HEAD route still returned 401 due to a stale/expired token cookie,
+  // retry unauthenticated and clear the stale cookies so anonymous browsing succeeds.
+  if (
+    upstreamResponse.status === 401 &&
+    isPublicRoute &&
+    (method === "GET" || method === "HEAD") &&
+    headers["Authorization"]
+  ) {
+    const anonHeaders = { ...headers };
+    delete anonHeaders["Authorization"];
+    upstreamResponse = await fetch(targetUrl.toString(), {
+      method,
+      headers: anonHeaders,
+    });
+    clearedStaleCookies = true;
   }
 
   const responseBody = await upstreamResponse.arrayBuffer();
@@ -160,8 +226,11 @@ async function handleProxyRequest(
       path: "/",
       maxAge: 3600,
     });
-  } else if (upstreamResponse.status === 401 && refreshToken) {
-    // Clear cookies if refresh failed
+  } else if (
+    clearedStaleCookies ||
+    (upstreamResponse.status === 401 && (refreshToken || accessToken))
+  ) {
+    // Clear cookies if refresh failed or token was stale
     clientResponse.cookies.set("access_token", "", { path: "/", maxAge: 0 });
     clientResponse.cookies.set("refresh_token", "", { path: "/", maxAge: 0 });
     clientResponse.cookies.set("user_role", "", { path: "/", maxAge: 0 });

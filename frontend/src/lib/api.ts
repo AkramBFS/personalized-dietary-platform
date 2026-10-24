@@ -1,5 +1,6 @@
 import axios from "axios";
 import { withAuthHeader } from "./auth";
+import { isPublicPageRoute } from "@/proxy";
 
 const isBrowser = typeof window !== "undefined";
 const rawUrl = isBrowser
@@ -97,8 +98,11 @@ api.interceptors.response.use(
         // Retry original request with same-origin credentials
         return api(originalRequest);
       } catch (refreshError) {
-        // If refresh fails, redirect to login
-        if (typeof window !== "undefined") {
+        // If refresh fails on a protected route, redirect to login
+        if (
+          typeof window !== "undefined" &&
+          !isPublicPageRoute(window.location.pathname)
+        ) {
           window.location.href = "/login";
         }
         return Promise.reject(refreshError);
@@ -291,6 +295,68 @@ export const getNutritionistAvailability = async (id: string, date: string) => {
   return unwrapResponse(response.data);
 };
 
+export const PAYMENTS_UNAVAILABLE_MESSAGE =
+  "Payments are currently unavailable. Please try again later.";
+
+export function extractCheckoutErrorMessage(
+  error: unknown,
+  fallbackMessage = "Failed to create checkout session. Please try again.",
+): string {
+  if (error && typeof error === "object") {
+    const maybeAxios = error as {
+      status?: number;
+      code?: string;
+      message?: string;
+      response?: {
+        status?: number;
+        data?: {
+          code?: string;
+          error_code?: string;
+          message?: string;
+          detail?: string;
+          error?: { code?: string; message?: string } | string;
+        };
+      };
+    };
+
+    const status = maybeAxios.response?.status ?? maybeAxios.status;
+    const data = maybeAxios.response?.data;
+    const errorCode =
+      data?.code ??
+      data?.error_code ??
+      (typeof data?.error === "object" ? data.error?.code : undefined) ??
+      maybeAxios.code;
+
+    if (status === 503 || errorCode === "PAYMENTS_UNAVAILABLE") {
+      return PAYMENTS_UNAVAILABLE_MESSAGE;
+    }
+
+    const serverMessage =
+      data?.message ??
+      data?.detail ??
+      (typeof data?.error === "object" ? data.error?.message : undefined) ??
+      (typeof data?.error === "string" ? data.error : undefined);
+
+    if (typeof serverMessage === "string" && serverMessage.trim().length > 0) {
+      if (/payments.*unavailable/i.test(serverMessage)) {
+        return PAYMENTS_UNAVAILABLE_MESSAGE;
+      }
+      return serverMessage.trim();
+    }
+  }
+
+  if (error instanceof Error && error.message.trim().length > 0) {
+    if (/payments.*unavailable/i.test(error.message)) {
+      return PAYMENTS_UNAVAILABLE_MESSAGE;
+    }
+    if (!/^Request failed with status code \d+$/i.test(error.message.trim())) {
+      return error.message.trim();
+    }
+  }
+
+  return fallbackMessage;
+}
+
 /**
  * POST /checkout/create/
  * Create a backend-owned checkout session.
@@ -298,11 +364,32 @@ export const getNutritionistAvailability = async (id: string, date: string) => {
 export const createCheckoutSession = async (
   payload: CheckoutSessionCreatePayload,
 ): Promise<CheckoutSessionCreateResult> => {
-  const response = await api.post<ApiEnvelope<CheckoutSessionCreateResult> | CheckoutSessionCreateResult>(
-    "checkout/create/",
-    payload,
-  );
-  return unwrapResponse(response.data);
+  try {
+    const response = await api.post<ApiEnvelope<CheckoutSessionCreateResult> | CheckoutSessionCreateResult>(
+      "checkout/create/",
+      payload,
+    );
+    return unwrapResponse(response.data);
+  } catch (error) {
+    const message = extractCheckoutErrorMessage(
+      error,
+      "Failed to create checkout session. Please try again.",
+    );
+    const normalizedError = new Error(message) as Error & {
+      status?: number;
+      code?: string;
+    };
+    if (error && typeof error === "object") {
+      const maybeAxios = error as {
+        response?: { status?: number; data?: { code?: string } };
+      };
+      normalizedError.status = maybeAxios.response?.status;
+      normalizedError.code =
+        maybeAxios.response?.data?.code ??
+        (maybeAxios.response?.status === 503 ? "PAYMENTS_UNAVAILABLE" : undefined);
+    }
+    throw normalizedError;
+  }
 };
 
 /**

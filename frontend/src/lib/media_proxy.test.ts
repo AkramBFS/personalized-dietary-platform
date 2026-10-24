@@ -1,7 +1,13 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 import { resolveApiUrl } from "./api";
+import { GET as mediaProxyGet } from "../app/api/backend/media/[...path]/route";
 
 describe("resolveApiUrl Media Resolution", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("returns undefined for falsy inputs", () => {
     expect(resolveApiUrl(undefined)).toBeUndefined();
     expect(resolveApiUrl(null)).toBeUndefined();
@@ -38,6 +44,49 @@ describe("resolveApiUrl Media Resolution", () => {
   it("does not duplicate /api/backend/media if already present", () => {
     expect(resolveApiUrl("/api/backend/media/profiles/clients/avatar.png")).toBe(
       "/api/backend/media/profiles/clients/avatar.png"
+    );
+  });
+
+  it("serves assigned-nutritionist client avatar via the Next proxy path with private Cache-Control", async () => {
+    const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const fetchSpy = vi.fn().mockResolvedValue(
+      new Response(fakeJpeg, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/jpeg",
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      }),
+    );
+    global.fetch = fetchSpy;
+
+    const proxyPath = resolveApiUrl("profiles/clients/assigned_client_avatar.jpg");
+    expect(proxyPath).toBe("/api/backend/media/profiles/clients/assigned_client_avatar.jpg");
+
+    const req = new NextRequest(`http://localhost:3000${proxyPath}`, {
+      method: "GET",
+      headers: {
+        cookie: "access_token=nutri_jwt_token; user_role=nutritionist",
+      },
+    });
+
+    const res = await mediaProxyGet(req, {
+      params: Promise.resolve({
+        path: ["profiles", "clients", "assigned_client_avatar.jpg"],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/jpeg");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [targetUrl, init] = fetchSpy.mock.calls[0];
+    expect(targetUrl).toBe(
+      "http://127.0.0.1:8000/media/profiles/clients/assigned_client_avatar.jpg",
+    );
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      "Bearer nutri_jwt_token",
     );
   });
 });

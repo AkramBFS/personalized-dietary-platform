@@ -17,7 +17,10 @@ import {
 } from "@/components/ui/accordion";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { createCheckoutSession } from "@/lib/api";
+import {
+  createCheckoutSession,
+  extractCheckoutErrorMessage,
+} from "@/lib/api";
 import {
   buildPaymentUrl,
   fetchSubscriptionPricing,
@@ -62,11 +65,11 @@ export default function SubscriptionPlans() {
       });
       router.push(buildPaymentUrl(session.checkout_id));
     } catch (checkoutIssue) {
-      console.error("Failed to create subscription checkout session", checkoutIssue);
       setCheckoutError(
-        checkoutIssue instanceof Error
-          ? checkoutIssue.message
-          : "Failed to initialize subscription checkout. Please try again.",
+        extractCheckoutErrorMessage(
+          checkoutIssue,
+          "Failed to initialize subscription checkout. Please try again.",
+        ),
       );
     }
   };
