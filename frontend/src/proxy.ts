@@ -8,7 +8,6 @@ export const PUBLIC_PAGE_ROUTES = [
   '/consultations/nutritionists',
   '/consultations/schedule',
   '/blog',
-  '/community',
   '/services',
   '/faq',
   '/about',
@@ -31,7 +30,6 @@ export function isPublicPageRoute(pathname: string): boolean {
     normalized === '/consultations/schedule' ||
     normalized === '/blog' ||
     normalized.startsWith('/blog/') ||
-    normalized === '/community' ||
     normalized === '/services' ||
     normalized === '/faq' ||
     normalized === '/about' ||

@@ -284,6 +284,9 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
       expect(isPublicBffRequest("GET", "marketplace/nutritionists/3/availability")).toBe(true);
       expect(isPublicBffRequest("GET", "lookup/specializations")).toBe(true);
       expect(isPublicBffRequest("GET", "client/profile")).toBe(false);
+      expect(isPublicBffRequest("GET", "posts")).toBe(false);
+      expect(isPublicBffRequest("GET", "health/redis")).toBe(false);
+      expect(isPublicBffRequest("GET", "health/live")).toBe(false);
 
       global.fetch = vi.fn().mockImplementation(async (url: string) => {
         if (url.includes("marketplace/plans/5/")) {
@@ -335,14 +338,20 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
       expect(previewBody.content_json).toHaveLength(1);
 
       // Protected BFF route without cookies is rejected with 401 at the BFF edge
-      const profileReq = new NextRequest(
-        "http://localhost:3000/api/backend/client/profile",
-        { method: "GET" },
-      );
-      const profileRes = await bffGet(profileReq, {
-        params: Promise.resolve({ path: ["client", "profile"] }),
-      });
-      expect(profileRes.status).toBe(401);
+      for (const blockedPath of [
+        ["client", "profile"],
+        ["posts"],
+        ["health", "redis"],
+      ]) {
+        const blockedReq = new NextRequest(
+          `http://localhost:3000/api/backend/${blockedPath.join("/")}`,
+          { method: "GET" },
+        );
+        const blockedRes = await bffGet(blockedReq, {
+          params: Promise.resolve({ path: blockedPath }),
+        });
+        expect(blockedRes.status).toBe(401);
+      }
     });
 
     it("resolves role-aware dashboard back-arrow target on client profile page", async () => {

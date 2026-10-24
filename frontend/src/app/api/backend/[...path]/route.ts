@@ -18,8 +18,6 @@ export const PUBLIC_BFF_GET_PATTERNS: readonly RegExp[] = [
   /^client\/subscriptions\/pricing$/,
   /^nutritionist\/languages$/,
   /^blog(?:\/\d+)?$/,
-  /^posts$/,
-  /^health\/(?:live|redis)$/,
 ];
 
 export const PUBLIC_BFF_POST_PATHS: readonly string[] = [
