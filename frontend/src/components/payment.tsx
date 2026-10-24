@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import axios from "axios";
@@ -38,7 +38,14 @@ import {
   parseCheckoutId,
 } from "@/lib/payment";
 
-const defaultStripeKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "";
+const CARD_MOUNT_TIMEOUT_MS = 4000;
+
+export function isValidPublishableKey(key: string | undefined | null): key is string {
+  if (typeof key !== "string") return false;
+  const trimmed = key.trim();
+  if (!trimmed || trimmed.includes("*") || trimmed.length < 32) return false;
+  return trimmed.startsWith("pk_test_") || trimmed.startsWith("pk_live_");
+}
 
 const CARD_ELEMENT_OPTIONS = {
   style: {
@@ -65,6 +72,7 @@ export type PaymentUiState =
   | "processing"
   | "succeeded"
   | "declined"
+  | "verification_failed"
   | "expired session"
   | "slot taken (auto-refund)"
   | "underpaid/review";
@@ -283,6 +291,8 @@ interface PaymentFormInnerProps {
   setUiState: (state: PaymentUiState) => void;
   statusMessage: string | null;
   setStatusMessage: (msg: string | null) => void;
+  stripeUnavailable: boolean;
+  markStripeUnavailable: (reason: string) => void;
 }
 
 function PaymentFormInner({
@@ -293,6 +303,8 @@ function PaymentFormInner({
   setUiState,
   statusMessage,
   setStatusMessage,
+  stripeUnavailable,
+  markStripeUnavailable,
 }: PaymentFormInnerProps) {
   const router = useRouter();
   const stripe = useStripe();
@@ -301,85 +313,98 @@ function PaymentFormInner({
   const [cardholderName, setCardholderName] = useState("");
   const [cardError, setCardError] = useState<string | null>(null);
   const [confirmedIntentId, setConfirmedIntentId] = useState<string | null>(null);
+  const [cardMounted, setCardMounted] = useState(false);
+
+  const handleCardReady = useCallback(() => {
+    setCardMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (stripeUnavailable || cardMounted) return;
+    const timer = setTimeout(() => {
+      markStripeUnavailable("CardElement did not mount within timeout.");
+    }, CARD_MOUNT_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [stripeUnavailable, cardMounted, markStripeUnavailable]);
 
   const confirmLabel = `Confirm Payment - ${formatCheckoutAmount(summary.amount, summary.currency)}`;
   const isSubmitting = uiState === "processing";
+  const isPayDisabled = isSubmitting || stripeUnavailable || !stripe || !elements || !cardMounted;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!checkoutId || !summary || isSubmitting || uiState === "succeeded") return;
 
+    if (stripeUnavailable || !stripe || !elements) {
+      markStripeUnavailable("Stripe Elements unavailable on submit.");
+      return;
+    }
+
+    const cardElement = elements.getElement(CardElement);
+    if (!cardElement) {
+      markStripeUnavailable("CardElement instance missing on submit.");
+      return;
+    }
+
+    if (!summary.clientSecret) {
+      setUiState("verification_failed");
+      setStatusMessage("We could not verify this payment");
+      return;
+    }
+
     setUiState("processing");
     setStatusMessage(null);
     setCardError(null);
 
-    let paymentIntentId: string | null = null;
-    const isTestSecret = summary.clientSecret && summary.clientSecret.startsWith("pi_test_");
-
-    if (isTestSecret) {
-      paymentIntentId = summary.clientSecret!.replace(/_secret_test$/, "");
-    } else if (stripe && elements) {
-      const cardElement = elements.getElement(CardElement);
-      if (!cardElement) {
-        setUiState("declined");
-        setStatusMessage("Card input element is not ready. Please reload.");
-        return;
-      }
-
-      if (!summary.clientSecret) {
-        setUiState("declined");
-        setStatusMessage("Missing Stripe payment client secret. Please refresh or create a new checkout.");
-        return;
-      }
-
-      const { error: confirmError, paymentIntent } = await stripe.confirmCardPayment(
-        summary.clientSecret,
-        {
-          payment_method: {
-            card: cardElement,
-            billing_details: {
-              name: cardholderName.trim() || undefined,
-            },
+    const { error: confirmError, paymentIntent } = await stripe.confirmCardPayment(
+      summary.clientSecret,
+      {
+        payment_method: {
+          card: cardElement,
+          billing_details: {
+            name: cardholderName.trim() || undefined,
           },
-        }
-      );
-
-      if (confirmError) {
-        if (confirmError.code === "authentication_required") {
-          setUiState("requires_action");
-          setStatusMessage(confirmError.message || "Additional authentication required (3D Secure).");
-        } else {
-          setUiState("declined");
-          setStatusMessage(confirmError.message || "Card was declined. Please try another card.");
-        }
-        return;
+        },
       }
+    );
 
-      if (paymentIntent) {
-        if (paymentIntent.status === "requires_action") {
-          setUiState("requires_action");
-          setStatusMessage("Additional 3D Secure authentication required by your bank.");
-          return;
-        }
-
-        if (paymentIntent.status === "succeeded") {
-          paymentIntentId = paymentIntent.id;
-        } else {
-          setUiState("declined");
-          setStatusMessage(`Payment not completed. Status: ${paymentIntent.status}`);
-          return;
-        }
+    if (confirmError) {
+      if (confirmError.code === "authentication_required") {
+        setUiState("requires_action");
+        setStatusMessage(confirmError.message || "Additional authentication required (3D Secure).");
+      } else if (
+        confirmError.code === "card_declined" ||
+        Boolean((confirmError as { decline_code?: string }).decline_code) ||
+        confirmError.type === "card_error"
+      ) {
+        setUiState("declined");
+        setStatusMessage(confirmError.message || "Your card was declined. Please try another card.");
+      } else {
+        setUiState("verification_failed");
+        setStatusMessage("We could not verify this payment");
       }
-    } else {
-      // In automated mock/test environments
-      paymentIntentId = `pi_test_${checkoutId.slice(0, 12)}`;
-    }
-
-    if (!paymentIntentId) {
-      setUiState("declined");
-      setStatusMessage("Failed to obtain payment confirmation reference from Stripe.");
       return;
     }
+
+    if (!paymentIntent) {
+      setUiState("verification_failed");
+      setStatusMessage("We could not verify this payment");
+      return;
+    }
+
+    if (paymentIntent.status === "requires_action") {
+      setUiState("requires_action");
+      setStatusMessage("Additional 3D Secure authentication required by your bank.");
+      return;
+    }
+
+    if (paymentIntent.status !== "succeeded" || !paymentIntent.id) {
+      setUiState("declined");
+      setStatusMessage("Your card was declined. Please verify your card details or try another card.");
+      return;
+    }
+
+    const paymentIntentId = paymentIntent.id;
 
     try {
       const response = await confirmCheckoutSession(checkoutId, {
@@ -408,6 +433,7 @@ function PaymentFormInner({
         } else if (
           respStatus === 409 &&
           (respData?.status === "conflict_refunded" ||
+            code === "SLOT_CONFLICT_REFUNDED" ||
             code === "SLOT_ALREADY_BOOKED" ||
             code === "SLOT_UNAVAILABLE")
         ) {
@@ -415,16 +441,23 @@ function PaymentFormInner({
           setStatusMessage(
             msg || "Consultation slot was taken before confirmation. Your payment was automatically refunded."
           );
-        } else if (code === "PAYMENT_UNDERPAID" || respData?.status === "needs_review") {
+        } else if (
+          code === "PAYMENT_UNDERPAID" ||
+          code === "PAYMENT_UNDER_REVIEW" ||
+          respData?.status === "needs_review"
+        ) {
           setUiState("underpaid/review");
           setStatusMessage(msg || "Payment amount discrepancy detected. Flagged for administrative review.");
-        } else {
+        } else if (code === "card_declined" || Boolean(respData?.decline_code)) {
           setUiState("declined");
-          setStatusMessage(msg || "Payment confirmation failed.");
+          setStatusMessage("Your card was declined. Please verify your card details or try another card.");
+        } else {
+          setUiState("verification_failed");
+          setStatusMessage("We could not verify this payment");
         }
       } else {
-        setUiState("declined");
-        setStatusMessage(error instanceof Error ? error.message : "Payment confirmation failed.");
+        setUiState("verification_failed");
+        setStatusMessage("We could not verify this payment");
       }
     }
   };
@@ -443,6 +476,21 @@ function PaymentFormInner({
           <Landmark className="w-6 h-6" />
         </div>
       </div>
+
+      {stripeUnavailable && (
+        <div
+          data-testid="state-card-unavailable"
+          className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400 flex items-start gap-3"
+        >
+          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">Card form unavailable, payments are not configured</p>
+            <p className="text-xs mt-1">
+              The secure card entry form could not be loaded. Please try again later or contact support.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Explicit UI States Rendering */}
       {uiState === "processing" && (
@@ -486,6 +534,31 @@ function PaymentFormInner({
             <p className="font-semibold">Payment Declined</p>
             <p className="text-xs mt-1">
               {statusMessage || "Your card was declined. Please verify your card details or try another card."}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setUiState("ready");
+                setStatusMessage(null);
+              }}
+              className="mt-3 text-xs font-semibold underline hover:no-underline"
+            >
+              Try Again
+            </button>
+          </div>
+        </div>
+      )}
+
+      {uiState === "verification_failed" && (
+        <div
+          data-testid="state-verification-failed"
+          className="mb-6 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive flex items-start gap-3"
+        >
+          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <p className="font-semibold">{statusMessage || "We could not verify this payment"}</p>
+            <p className="text-xs mt-1">
+              Please refresh the page or start a new checkout session if the issue persists.
             </p>
             <button
               type="button"
@@ -613,7 +686,7 @@ function PaymentFormInner({
                 type="text"
                 value={cardholderName}
                 onChange={(event) => setCardholderName(event.target.value)}
-                disabled={isSubmitting}
+                disabled={isSubmitting || stripeUnavailable}
               />
             </div>
 
@@ -622,16 +695,23 @@ function PaymentFormInner({
                 Card Information (Stripe Tokenized)
               </label>
               <div className="w-full bg-background border border-input rounded-xl px-4 py-3.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30 transition-all">
-                <CardElement
-                  options={CARD_ELEMENT_OPTIONS}
-                  onChange={(event) => {
-                    if (event.error) {
-                      setCardError(event.error.message);
-                    } else {
-                      setCardError(null);
-                    }
-                  }}
-                />
+                {!stripeUnavailable ? (
+                  <CardElement
+                    options={CARD_ELEMENT_OPTIONS}
+                    onReady={handleCardReady}
+                    onChange={(event) => {
+                      if (event.error) {
+                        setCardError(event.error.message);
+                      } else {
+                        setCardError(null);
+                      }
+                    }}
+                  />
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Card input unavailable
+                  </p>
+                )}
               </div>
               {cardError && (
                 <p className="text-xs text-destructive mt-1.5">{cardError}</p>
@@ -650,7 +730,7 @@ function PaymentFormInner({
               <button
                 className="px-6 py-3 text-sm font-semibold text-primary-foreground bg-primary rounded-xl hover:opacity-90 transition-opacity shadow-sm w-full sm:w-auto flex justify-center items-center gap-2 disabled:opacity-60"
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isPayDisabled}
               >
                 {isSubmitting ? (
                   <>
@@ -677,6 +757,16 @@ export default function SecurePayment() {
   const [summary, setSummary] = useState<SummaryState | null>(null);
   const [uiState, setUiState] = useState<PaymentUiState>("creating");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [stripeUnavailable, setStripeUnavailable] = useState(false);
+  const hasLoggedUnavailableRef = useRef(false);
+
+  const markStripeUnavailable = useCallback((reason: string) => {
+    setStripeUnavailable(true);
+    if (!hasLoggedUnavailableRef.current) {
+      hasLoggedUnavailableRef.current = true;
+      console.warn(`[Payment] Card form unavailable, payments are not configured (${reason})`);
+    }
+  }, []);
 
   useEffect(() => {
     let isActive = true;
@@ -691,6 +781,8 @@ export default function SecurePayment() {
 
       setUiState("creating");
       setStatusMessage(null);
+      setStripeUnavailable(false);
+      hasLoggedUnavailableRef.current = false;
 
       try {
         const checkout = await getCheckoutSession(checkoutId);
@@ -702,7 +794,11 @@ export default function SecurePayment() {
           return;
         }
 
-        setSummary(buildSummaryFromCheckout(checkoutId, checkout));
+        const builtSummary = buildSummaryFromCheckout(checkoutId, checkout);
+        setSummary(builtSummary);
+        if (!isValidPublishableKey(builtSummary.publishableKey)) {
+          markStripeUnavailable("publishable key missing or malformed.");
+        }
         setUiState("ready");
       } catch (error: unknown) {
         if (!isActive) return;
@@ -723,12 +819,34 @@ export default function SecurePayment() {
     return () => {
       isActive = false;
     };
-  }, [checkoutId]);
+  }, [checkoutId, markStripeUnavailable]);
 
-  const activePublishableKey = summary?.publishableKey || defaultStripeKey;
+  const activePublishableKey = summary?.publishableKey;
   const stripePromise = useMemo<Promise<Stripe | null> | null>(() => {
-    return activePublishableKey ? loadStripe(activePublishableKey) : null;
+    if (!isValidPublishableKey(activePublishableKey)) {
+      return null;
+    }
+    return loadStripe(activePublishableKey).catch(() => null);
   }, [activePublishableKey]);
+
+  useEffect(() => {
+    if (!stripePromise) return;
+    let active = true;
+    stripePromise
+      .then((instance) => {
+        if (active && !instance) {
+          markStripeUnavailable("loadStripe resolved to null.");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          markStripeUnavailable("loadStripe rejected.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [stripePromise, markStripeUnavailable]);
 
   const backHref = summary?.backHref ?? "/marketplace";
   const nextSteps = useMemo(
@@ -872,6 +990,8 @@ export default function SecurePayment() {
                 setUiState={setUiState}
                 statusMessage={statusMessage}
                 setStatusMessage={setStatusMessage}
+                stripeUnavailable={stripeUnavailable}
+                markStripeUnavailable={markStripeUnavailable}
               />
             </Elements>
           ) : summary ? (
@@ -883,6 +1003,8 @@ export default function SecurePayment() {
               setUiState={setUiState}
               statusMessage={statusMessage}
               setStatusMessage={setStatusMessage}
+              stripeUnavailable={stripeUnavailable}
+              markStripeUnavailable={markStripeUnavailable}
             />
           ) : (
             <div className="bg-card rounded-2xl shadow-sm border border-border p-8">
