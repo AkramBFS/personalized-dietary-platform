@@ -3,6 +3,7 @@ from django.db import transaction
 from client.models import Client, DailyProgressMetric
 from nutritionist.models import PatientNote
 from marketplace.models import Consultation
+from nutriplatform.middleware.rls import set_rls_context
 
 
 class Command(BaseCommand):
@@ -42,14 +43,16 @@ class Command(BaseCommand):
             table_name = model._meta.db_table
             self.stdout.write(f"Scanning {model_name}.{field_name} ({table_name})...")
 
-            # Query unencrypted records using pure Django ORM without raw SQL
-            unencrypted_qs = (
-                model.objects
-                .exclude(**{f"{field_name}__startswith": "v1:"})
-                .exclude(**{f"{field_name}__isnull": True})
-                .exclude(**{field_name: ""})
-            )
-            raw_ids_to_encrypt = list(unencrypted_qs.values_list(pk_field, flat=True))
+            # Query unencrypted records using pure Django ORM inside transaction-local RLS context
+            with transaction.atomic():
+                set_rls_context(is_staff=True)
+                unencrypted_qs = (
+                    model.objects
+                    .exclude(**{f"{field_name}__startswith": "v1:"})
+                    .exclude(**{f"{field_name}__isnull": True})
+                    .exclude(**{field_name: ""})
+                )
+                raw_ids_to_encrypt = list(unencrypted_qs.values_list(pk_field, flat=True))
 
             count = len(raw_ids_to_encrypt)
             self.stdout.write(f"  Found {count} unencrypted record(s) in {model_name}.{field_name}")
@@ -59,6 +62,7 @@ class Command(BaseCommand):
                 for i in range(0, count, batch_size):
                     chunk_pks = raw_ids_to_encrypt[i:i + batch_size]
                     with transaction.atomic():
+                        set_rls_context(is_staff=True)
                         instances = list(model.objects.filter(**{f"{pk_field}__in": chunk_pks}))
                         for inst in instances:
                             # Saving will trigger get_prep_value() which encrypts to 'v1:...'

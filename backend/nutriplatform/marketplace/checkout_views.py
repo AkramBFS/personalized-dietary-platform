@@ -685,10 +685,12 @@ class StripeWebhookView(APIView):
                 session = CheckoutSession.objects.filter(payment_intent_id=intent_id).first() if intent_id else None
                 if session:
                     set_rls_context(user=session.user)
+                else:
+                    set_rls_context(is_staff=True)
 
                 invoice = Invoice.objects.filter(transaction_number=intent_id).first()
                 if invoice:
-                    if not session:
+                    if not session and invoice.client_id:
                         set_rls_context(user=invoice.client.user)
                     invoice.refunded_amount = amount_refunded
                     if amount_refunded >= total_amount:

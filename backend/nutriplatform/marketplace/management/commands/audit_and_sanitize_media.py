@@ -108,42 +108,45 @@ class Command(BaseCommand):
         db_referenced_relpaths = set()
         missing_db_files = []
 
-        for model, field_name in db_fields:
-            qs = model.objects.exclude(**{f"{field_name}__isnull": True}).exclude(**{field_name: ""})
-            for obj in qs:
-                raw_url = getattr(obj, field_name)
-                if not raw_url:
-                    continue
-                clean_url = raw_url.lstrip('/')
-                db_referenced_relpaths.add(clean_url)
-                
-                # Determine prefix
-                parts = clean_url.split('/')
-                if len(parts) > 1:
-                    prefix = '/'.join(parts[:-1]) + '/'
-                else:
-                    prefix = '(root)/'
-                distinct_prefixes.add(prefix)
+        with transaction.atomic():
+            from nutriplatform.middleware.rls import set_rls_context
+            set_rls_context(is_staff=True)
+            for model, field_name in db_fields:
+                qs = model.objects.exclude(**{f"{field_name}__isnull": True}).exclude(**{field_name: ""})
+                for obj in qs:
+                    raw_url = getattr(obj, field_name)
+                    if not raw_url:
+                        continue
+                    clean_url = raw_url.lstrip('/')
+                    db_referenced_relpaths.add(clean_url)
+                    
+                    # Determine prefix
+                    parts = clean_url.split('/')
+                    if len(parts) > 1:
+                        prefix = '/'.join(parts[:-1]) + '/'
+                    else:
+                        prefix = '(root)/'
+                    distinct_prefixes.add(prefix)
 
-                rec = {
-                    'model': model.__name__,
-                    'field': field_name,
-                    'id': obj.pk,
-                    'url': raw_url,
-                    'clean_url': clean_url,
-                    'filename': parts[-1],
-                }
-                db_records.append(rec)
+                    rec = {
+                        'model': model.__name__,
+                        'field': field_name,
+                        'id': obj.pk,
+                        'url': raw_url,
+                        'clean_url': clean_url,
+                        'filename': parts[-1],
+                    }
+                    db_records.append(rec)
 
-                # Check existence on disk
-                if clean_url in DEFAULT_ASSETS:
-                    full_path = media_root / clean_url
-                    if not full_path.exists():
-                        pass
-                else:
-                    full_path = media_root / clean_url
-                    if not full_path.exists():
-                        missing_db_files.append(rec)
+                    # Check existence on disk
+                    if clean_url in DEFAULT_ASSETS:
+                        full_path = media_root / clean_url
+                        if not full_path.exists():
+                            pass
+                    else:
+                        full_path = media_root / clean_url
+                        if not full_path.exists():
+                            missing_db_files.append(rec)
 
         # -------------------------------------------------------------
         # 2. Audit Disk Files in MEDIA_ROOT
@@ -351,9 +354,8 @@ class Command(BaseCommand):
         migrated_count = 0
         with transaction.atomic():
             # Transaction-local staff elevation so migrations succeed under SET ROLE nutriplatform_app
-            if connection.vendor == 'postgresql':
-                with connection.cursor() as cursor:
-                    cursor.execute("SET LOCAL app.is_staff = 'true';")
+            from nutriplatform.middleware.rls import set_rls_context
+            set_rls_context(is_staff=True)
 
             for rec in db_records:
                 clean_url = rec['clean_url']

@@ -5,11 +5,11 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 logger = logging.getLogger(__name__)
 
 
-def set_rls_context(user=None, is_system_worker: bool = False):
+def set_rls_context(user=None, is_system_worker: bool = False, is_staff: bool = False):
     """
-    Sets PostgreSQL session variables for Row-Level Security:
+    Sets transaction-local PostgreSQL variables (is_local=true) for Row-Level Security:
     - app.current_user_id: string of user ID (or empty if unauthenticated)
-    - app.is_staff: 'true' if user is staff/admin or superuser, else 'false'
+    - app.is_staff: 'true' if user is staff/admin/superuser or explicit admin context, else 'false'
     - app.is_system_worker: 'true' if execution context is background worker, else 'false'
     Bypasses gracefully on non-PostgreSQL databases (e.g. SQLite test runners).
     """
@@ -18,39 +18,56 @@ def set_rls_context(user=None, is_system_worker: bool = False):
 
     with connection.cursor() as cursor:
         if is_system_worker:
-            cursor.execute("SET LOCAL app.current_user_id = '';")
-            cursor.execute("SET LOCAL app.is_staff = 'true';")
-            cursor.execute("SET LOCAL app.is_system_worker = 'true';")
+            cursor.execute(
+                "SELECT set_config('app.current_user_id', '', true), "
+                "set_config('app.is_staff', 'false', true), "
+                "set_config('app.is_system_worker', 'true', true);"
+            )
+        elif is_staff:
+            uid = str(user.id) if (user and getattr(user, 'id', None)) else ''
+            cursor.execute(
+                "SELECT set_config('app.current_user_id', %s, true), "
+                "set_config('app.is_staff', 'true', true), "
+                "set_config('app.is_system_worker', 'false', true);",
+                [uid],
+            )
         elif user and getattr(user, 'is_authenticated', False):
             user_id = str(user.id)
-            is_staff = 'true' if (
+            staff_flag = 'true' if (
                 getattr(user, 'is_staff', False)
                 or getattr(user, 'is_superuser', False)
                 or getattr(user, 'role', '') in ('admin', 'high_admin')
             ) else 'false'
-            cursor.execute("SET LOCAL app.current_user_id = %s;", [user_id])
-            cursor.execute("SET LOCAL app.is_staff = %s;", [is_staff])
-            cursor.execute("SET LOCAL app.is_system_worker = 'false';")
+            cursor.execute(
+                "SELECT set_config('app.current_user_id', %s, true), "
+                "set_config('app.is_staff', %s, true), "
+                "set_config('app.is_system_worker', 'false', true);",
+                [user_id, staff_flag],
+            )
         else:
-            cursor.execute("SET LOCAL app.current_user_id = '';")
-            cursor.execute("SET LOCAL app.is_staff = 'false';")
-            cursor.execute("SET LOCAL app.is_system_worker = 'false';")
+            cursor.execute(
+                "SELECT set_config('app.current_user_id', '', true), "
+                "set_config('app.is_staff', 'false', true), "
+                "set_config('app.is_system_worker', 'false', true);"
+            )
 
 
 def clear_rls_context():
     """
-    Resets PostgreSQL session variables to prevent connection leakage across pooled connections.
+    Clears transaction-local PostgreSQL RLS variables (is_local=true) to prevent leakage.
     """
     if connection.vendor != 'postgresql':
         return
 
     try:
         with connection.cursor() as cursor:
-            cursor.execute("RESET app.current_user_id;")
-            cursor.execute("RESET app.is_staff;")
-            cursor.execute("RESET app.is_system_worker;")
+            cursor.execute(
+                "SELECT set_config('app.current_user_id', '', true), "
+                "set_config('app.is_staff', 'false', true), "
+                "set_config('app.is_system_worker', 'false', true);"
+            )
     except Exception as e:
-        logger.warning(f"[RLS] Failed to reset RLS session context ({e}); closing connection to prevent credential leakage.")
+        logger.warning(f"[RLS] Failed to clear RLS context ({e}); closing connection to prevent credential leakage.")
         connection.close()
 
 
@@ -66,7 +83,7 @@ class RLSMiddleware:
         if connection.vendor == 'postgresql':
             with transaction.atomic():
                 try:
-                    user = getattr(request, 'user', None)
+                    user = getattr(request, '_force_auth_user', None) or getattr(request, 'user', None)
                     set_rls_context(user)
                     response = self.get_response(request)
                     return response

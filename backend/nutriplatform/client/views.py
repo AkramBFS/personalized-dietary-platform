@@ -714,8 +714,81 @@ from . import job_queue, ai_processor
 from .ai_errors import SAFE_ERROR_MESSAGES, safe_error_message
 
 import logging
+from django.db import connection
 logger = logging.getLogger(__name__)
 from nutriplatform.middleware.rls import set_rls_context
+
+
+def _db_get_ai_queue_cap_metrics() -> int:
+    """
+    Calls the narrow SECURITY DEFINER function public.get_ai_queue_cap_metrics()
+    to obtain the global in-flight (queued + processing) job count without elevating RLS.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT public.get_ai_queue_cap_metrics();")
+        row = cursor.fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+
+
+def _db_get_ai_queue_position(log_id: int) -> int:
+    """
+    Calls the narrow SECURITY DEFINER function public.get_ai_queue_position(p_log_id)
+    which verifies ownership of p_log_id before returning its position in the queue.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT public.get_ai_queue_position(%s);", [log_id])
+        row = cursor.fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+
+
+def _db_evaluate_ai_job_deadline(log_id: int, max_age_seconds: int) -> bool:
+    """
+    Calls the narrow SECURITY DEFINER function public.evaluate_ai_job_deadline(p_log_id, p_max_age_seconds)
+    which verifies ownership of p_log_id and transitions it to FAILED if past the deadline.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT public.evaluate_ai_job_deadline(%s, %s);",
+            [log_id, int(max_age_seconds)],
+        )
+        row = cursor.fetchone()
+        return bool(row[0]) if row else False
+
+
+def _db_get_ai_queue_health(lease_timeout_seconds: int) -> dict:
+    """
+    Calls the staff-only SECURITY DEFINER function public.get_ai_queue_health(p_lease_timeout_seconds)
+    which enforces app.is_staff = 'true' inside PostgreSQL and returns queue metrics.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT queued_count, processing_count, pending_user_review_count, "
+            "saved_count, failed_count, cancelled_count, oldest_queued_at, stale_leases_count "
+            "FROM public.get_ai_queue_health(%s);",
+            [int(lease_timeout_seconds)],
+        )
+        row = cursor.fetchone()
+        if not row:
+            return {
+                AICalorieLog.Status.QUEUED: 0,
+                AICalorieLog.Status.PROCESSING: 0,
+                AICalorieLog.Status.PENDING_USER_REVIEW: 0,
+                AICalorieLog.Status.SAVED: 0,
+                AICalorieLog.Status.FAILED: 0,
+                AICalorieLog.Status.CANCELLED: 0,
+                "oldest_queued_at": None,
+                "stale_leases_count": 0,
+            }
+        return {
+            AICalorieLog.Status.QUEUED: int(row[0] or 0),
+            AICalorieLog.Status.PROCESSING: int(row[1] or 0),
+            AICalorieLog.Status.PENDING_USER_REVIEW: int(row[2] or 0),
+            AICalorieLog.Status.SAVED: int(row[3] or 0),
+            AICalorieLog.Status.FAILED: int(row[4] or 0),
+            AICalorieLog.Status.CANCELLED: int(row[5] or 0),
+            "oldest_queued_at": row[6],
+            "stale_leases_count": int(row[7] or 0),
+        }
 
 
 class AICalorieBurstThrottle(UserRateThrottle):
@@ -772,20 +845,14 @@ class AICalorieSubmitView(APIView):
             client_locked = Client.objects.select_for_update().get(pk=client.pk)
 
             # 2. Abuse Control: per-user in-flight limit (AI_MAX_IN_FLIGHT_PER_USER, default 1).
-            #    Jobs older than the deadline are failed first so a stuck job can never block the user forever.
+            #    Jobs older than the deadline are failed first via evaluate_ai_job_deadline() so a stuck job can never block the user forever.
             max_in_flight = getattr(settings, 'AI_MAX_IN_FLIGHT_PER_USER', getattr(settings, 'AI_IN_FLIGHT_JOB_LIMIT', 1))
             in_flight_states = [AICalorieLog.Status.QUEUED, AICalorieLog.Status.PROCESSING]
-            AICalorieLog.objects.filter(
+            for candidate_id in AICalorieLog.objects.filter(
                 client=client_locked,
                 status__in=in_flight_states,
-                logged_at__lt=now - timedelta(seconds=max_age_seconds),
-            ).update(
-                status=AICalorieLog.Status.FAILED,
-                error_code=AICalorieLog.ErrorCode.AI_INFERENCE_TIMEOUT,
-                error_message=f"Job exceeded maximum queue lifetime of {max_age_seconds}s",
-                completed_at=now,
-                updated_at=now,
-            )
+            ).values_list('id', flat=True):
+                _db_evaluate_ai_job_deadline(candidate_id, max_age_seconds)
             active_jobs = list(
                 AICalorieLog.objects.filter(client=client_locked, status__in=in_flight_states).order_by('logged_at')
             )
@@ -827,15 +894,9 @@ class AICalorieSubmitView(APIView):
                     "resets_at": resets_at
                 }, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
-            # 4. Abuse Control: Platform Global Queue Cap (elevated RLS scope, strictly read-only, reset immediately)
+            # 4. Abuse Control: Platform Global Queue Cap via narrow SECURITY DEFINER function
             global_cap = getattr(settings, 'AI_GLOBAL_QUEUE_CAP', 30)
-            set_rls_context(is_system_worker=True)
-            try:
-                global_in_flight = AICalorieLog.objects.filter(
-                    status__in=[AICalorieLog.Status.QUEUED, AICalorieLog.Status.PROCESSING]
-                ).count()
-            finally:
-                set_rls_context(request.user)
+            global_in_flight = _db_get_ai_queue_cap_metrics()
 
             if global_in_flight >= global_cap:
                 return Response({
@@ -880,9 +941,15 @@ class AICalorieSubmitView(APIView):
         # 7. Rollback switch (AI_ASYNC_PIPELINE=False): run the job inline, AFTER the transaction above has
         #    committed, so the client-row lock and any DB transaction are not held during the AI HTTP call.
         if not getattr(settings, 'AI_ASYNC_PIPELINE', True):
-            claimed = job_queue.claim_next_job(worker_id="inline-sync")
+            try:
+                claimed = job_queue.claim_next_job(worker_id="inline-sync")
+                if claimed is not None and claimed.id == log.id:
+                    success = ai_processor.process_calorie_job(claimed)
+                else:
+                    success = False
+            finally:
+                set_rls_context(request.user)
             if claimed is not None and claimed.id == log.id:
-                success = ai_processor.process_calorie_job(claimed)
                 log.refresh_from_db()
                 if success and log.status == AICalorieLog.Status.PENDING_USER_REVIEW:
                     predictions = log.ai_raw_prediction.get('predictions', []) if log.ai_raw_prediction else []
@@ -916,15 +983,8 @@ class AICalorieSubmitView(APIView):
                 }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
             # Another job was claimed first (shared inline queue): fall through to the queued response.
 
-        # Standard Asynchronous Return
-        set_rls_context(is_system_worker=True)
-        try:
-            queue_position = AICalorieLog.objects.filter(
-                status=AICalorieLog.Status.QUEUED,
-                logged_at__lte=log.logged_at
-            ).count()
-        finally:
-            set_rls_context(request.user)
+        # Standard Asynchronous Return via narrow SECURITY DEFINER function
+        queue_position = _db_get_ai_queue_position(log.id)
 
         eta_seconds = max(1, queue_position * getattr(settings, 'AI_ETA_SECONDS_PER_JOB', 3))
 
@@ -960,36 +1020,18 @@ class AICalorieStatusView(APIView):
         except AICalorieLog.DoesNotExist:
             return Response({"status": "error", "message": "Log not found.", "code": "NOT_FOUND"}, status=404)
 
-        now = timezone.now()
         max_age_seconds = getattr(settings, 'AI_JOB_MAX_AGE_SECONDS', 180)
 
-        # Conditional Deadline Evaluation on Read
+        # Conditional Deadline Evaluation on Read via narrow SECURITY DEFINER function
         if log.status in (AICalorieLog.Status.QUEUED, AICalorieLog.Status.PROCESSING):
-            if (now - log.logged_at).total_seconds() > max_age_seconds:
-                AICalorieLog.objects.filter(
-                    id=log.id,
-                    status__in=[AICalorieLog.Status.QUEUED, AICalorieLog.Status.PROCESSING]
-                ).update(
-                    status=AICalorieLog.Status.FAILED,
-                    error_code=AICalorieLog.ErrorCode.AI_INFERENCE_TIMEOUT,
-                    error_message="Job exceeded maximum queue lifetime of 180s",
-                    completed_at=now,
-                    updated_at=now
-                )
+            if _db_evaluate_ai_job_deadline(log.id, max_age_seconds):
                 log.refresh_from_db()
 
-        # Compute real-time queue position if queued
+        # Compute real-time queue position if queued via narrow SECURITY DEFINER function
         queue_position = 0
         eta_seconds = 0
         if log.status == AICalorieLog.Status.QUEUED:
-            set_rls_context(is_system_worker=True)
-            try:
-                queue_position = AICalorieLog.objects.filter(
-                    status=AICalorieLog.Status.QUEUED,
-                    logged_at__lte=log.logged_at
-                ).count()
-            finally:
-                set_rls_context(request.user)
+            queue_position = _db_get_ai_queue_position(log.id)
             eta_seconds = max(1, queue_position * getattr(settings, 'AI_ETA_SECONDS_PER_JOB', 3))
 
         predictions = []
@@ -1037,7 +1079,6 @@ class AICalorieActiveView(APIView):
         except Client.DoesNotExist:
             return Response({"status": "error", "message": "Client not found."}, status=404)
 
-        now = timezone.now()
         max_age_seconds = getattr(settings, 'AI_JOB_MAX_AGE_SECONDS', 180)
 
         # Look for in-flight job or recent pending review job
@@ -1053,19 +1094,9 @@ class AICalorieActiveView(APIView):
         if not active_log:
             return Response({"status": "success", "data": None})
 
-        # Apply conditional deadline check if in-flight
+        # Apply conditional deadline check if in-flight via narrow SECURITY DEFINER function
         if active_log.status in (AICalorieLog.Status.QUEUED, AICalorieLog.Status.PROCESSING):
-            if (now - active_log.logged_at).total_seconds() > max_age_seconds:
-                AICalorieLog.objects.filter(
-                    id=active_log.id,
-                    status__in=[AICalorieLog.Status.QUEUED, AICalorieLog.Status.PROCESSING]
-                ).update(
-                    status=AICalorieLog.Status.FAILED,
-                    error_code=AICalorieLog.ErrorCode.AI_INFERENCE_TIMEOUT,
-                    error_message="Job exceeded maximum queue lifetime of 180s",
-                    completed_at=now,
-                    updated_at=now
-                )
+            if _db_evaluate_ai_job_deadline(active_log.id, max_age_seconds):
                 active_log.refresh_from_db()
 
         # Delegate formatting to status view structure
@@ -1261,42 +1292,22 @@ class AIQueueHealthView(APIView):
 
     def get(self, request):
         now = timezone.now()
+        lease_timeout = getattr(settings, 'AI_JOB_LEASE_TIMEOUT_SECONDS', 90)
+        counts_by_status = _db_get_ai_queue_health(lease_timeout)
 
-        set_rls_context(is_system_worker=True)
-        try:
-            qs = AICalorieLog.objects.all()
-            counts_by_status = {
-                status_choice: qs.filter(status=status_choice).count()
-                for status_choice in [
-                    AICalorieLog.Status.QUEUED,
-                    AICalorieLog.Status.PROCESSING,
-                    AICalorieLog.Status.PENDING_USER_REVIEW,
-                    AICalorieLog.Status.SAVED,
-                    AICalorieLog.Status.FAILED,
-                    AICalorieLog.Status.CANCELLED,
-                ]
-            }
+        oldest_queued_at = counts_by_status.get("oldest_queued_at")
+        oldest_queued_age_sec = None
+        if oldest_queued_at is not None:
+            oldest_queued_age_sec = round((now - _ensure_aware(oldest_queued_at)).total_seconds(), 2)
 
-            oldest_queued = qs.filter(status=AICalorieLog.Status.QUEUED).order_by('logged_at').first()
-            oldest_queued_age_sec = None
-            if oldest_queued:
-                oldest_queued_age_sec = round((now - _ensure_aware(oldest_queued.logged_at)).total_seconds(), 2)
+        stale_leases_count = counts_by_status.get("stale_leases_count", 0)
 
-            lease_timeout = getattr(settings, 'AI_JOB_LEASE_TIMEOUT_SECONDS', 90)
-            stale_threshold = now - timedelta(seconds=lease_timeout)
-            stale_leases_count = qs.filter(
-                status=AICalorieLog.Status.PROCESSING,
-                claimed_at__lt=stale_threshold
-            ).count()
-
-            if oldest_queued_age_sec is not None and oldest_queued_age_sec > 60.0:
-                queue_status = "degraded"
-            elif stale_leases_count > 0:
-                queue_status = "warning"
-            else:
-                queue_status = "healthy"
-        finally:
-            set_rls_context(request.user)
+        if oldest_queued_age_sec is not None and oldest_queued_age_sec > 60.0:
+            queue_status = "degraded"
+        elif stale_leases_count > 0:
+            queue_status = "warning"
+        else:
+            queue_status = "healthy"
 
         ai_health_status = "unknown"
         ai_latency_ms = None

@@ -1,9 +1,11 @@
 from datetime import timedelta
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from django.utils import timezone
 from users.models import User
 from client.models import Client, PremiumSubscription
+from nutriplatform.middleware.rls import set_rls_context
 
 
 class Command(BaseCommand):
@@ -41,57 +43,59 @@ class Command(BaseCommand):
         created_count = 0
         updated_count = 0
 
-        for i in range(1, count + 1):
-            email = f"loadtest_user_{i}@nutriplatform.local"
-            username = f"loadtest_user_{i}"
+        with transaction.atomic():
+            set_rls_context(is_staff=True)
+            for i in range(1, count + 1):
+                email = f"loadtest_user_{i}@nutriplatform.local"
+                username = f"loadtest_user_{i}"
 
-            user, created = User.objects.get_or_create(
-                email=email,
-                defaults={
-                    'username': username,
-                    'role': 'client',
-                    'is_active': True,
-                }
-            )
+                user, created = User.objects.get_or_create(
+                    email=email,
+                    defaults={
+                        'username': username,
+                        'role': 'client',
+                        'is_active': True,
+                    }
+                )
 
-            if created:
-                user.set_password(password)
-                user.save()
-                created_count += 1
-            else:
-                user.role = 'client'
-                user.is_active = True
-                user.set_password(password)
-                user.save()
-                updated_count += 1
+                if created:
+                    user.set_password(password)
+                    user.save()
+                    created_count += 1
+                else:
+                    user.role = 'client'
+                    user.is_active = True
+                    user.set_password(password)
+                    user.save()
+                    updated_count += 1
 
-            client, _ = Client.objects.get_or_create(
-                user=user,
-                defaults={
-                    'is_premium': True,
-                    'is_banned': False,
-                    'age': 30,
-                    'weight': 70.0,
-                    'height': 175.0,
-                }
-            )
-            client.is_premium = True
-            client.is_banned = False
-            client.save()
+                client, _ = Client.objects.get_or_create(
+                    user=user,
+                    defaults={
+                        'is_premium': True,
+                        'is_banned': False,
+                        'age': 30,
+                        'weight': 70.0,
+                        'height': 175.0,
+                    }
+                )
+                client.is_premium = True
+                client.is_banned = False
+                client.save()
 
-            sub, _ = PremiumSubscription.objects.get_or_create(
-                client=client,
-                defaults={
-                    'status': 'active',
-                    'plan_type': 'annual_pro',
-                    'amount_paid': 99.0,
-                    'transaction_number': f"sim_loadtest_{client.client_id}_{now.timestamp()}",
-                    'end_date': end_date,
-                }
-            )
-            sub.status = 'active'
-            sub.end_date = end_date
-            sub.save()
+                sub, _ = PremiumSubscription.objects.get_or_create(
+                    client=client,
+                    defaults={
+                        'status': 'active',
+                        'plan_type': 'annual_pro',
+                        'amount_paid': 99.0,
+                        'transaction_number': f"sim_loadtest_{client.client_id}_{now.timestamp()}",
+                        'end_date': end_date,
+                    }
+                )
+                sub.status = 'active'
+                sub.end_date = end_date
+                sub.save()
 
         if options.get('export_tokens'):
             import json

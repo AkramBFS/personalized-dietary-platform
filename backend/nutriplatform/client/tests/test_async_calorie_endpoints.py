@@ -331,11 +331,11 @@ class AICalorieEndpointsTests(TestCase):
             self.assertEqual(res_owner.status_code, 200)
             self.assertEqual(res_owner['Content-Type'], 'image/jpeg')
 
-            # 2. Other client requests overlay -> 403 Forbidden
+            # 2. Other client requests overlay -> 403 Forbidden (or 404 Not Found under PostgreSQL RLS)
             other_api = APIClient()
             other_api.force_authenticate(user=self.user2)
             res_other = other_api.get(f'/api/v1/client/calorie-tracker/ai/{log.id}/overlay/')
-            self.assertEqual(res_other.status_code, 403)
+            self.assertIn(res_other.status_code, (403, 404))
         finally:
             if default_storage.exists(overlay_path):
                 default_storage.delete(overlay_path)
@@ -511,6 +511,7 @@ class AICalorieEndpointsTests(TestCase):
 from django.test import TransactionTestCase
 
 
+@override_settings(AI_ASYNC_PIPELINE=True)
 class ConcurrentAICalorieSubmitTests(TransactionTestCase):
     """TransactionTestCase for verifying multi-threaded concurrent submission serialization."""
 
@@ -575,6 +576,7 @@ class ConcurrentAICalorieSubmitTests(TransactionTestCase):
         self.assertIn(409, results)
 
 
+@override_settings(AI_ASYNC_PIPELINE=True)
 class AbuseLimitsSettingsTests(TestCase):
     """Integration tests verifying that all abuse limits are dynamically read from settings."""
 

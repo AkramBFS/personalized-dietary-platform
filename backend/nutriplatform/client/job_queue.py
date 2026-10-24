@@ -108,13 +108,13 @@ def complete_job(
     Atomically transitions a job from PROCESSING to PENDING_USER_REVIEW,
     fenced by the unique lease_token.
     
-    Finalizes the record under the job owner's RLS user context.
+    Finalizes the record on ai_calorie_logs under the scoped app.is_system_worker
+    context (without touching clients or setting app.is_staff).
     Returns True if the update succeeded, or False if the lease was lost / stolen / cancelled.
     """
     with transaction.atomic():
-        # Retrieve job to identify the owning user for RLS context
         set_rls_context(is_system_worker=True)
-        job = AICalorieLog.objects.select_related('client__user').filter(
+        job = AICalorieLog.objects.select_for_update().filter(
             id=job_id,
             lease_token=lease_token,
             status=AICalorieLog.Status.PROCESSING
@@ -125,11 +125,6 @@ def complete_job(
                 f"Fence rejection: complete_job failed for job #{job_id} (lease_token {lease_token} invalid or job cancelled/reclaimed)"
             )
             return False
-
-        # Set RLS context to the owning user for writing results
-        owner_user = getattr(job.client, 'user', None)
-        if owner_user:
-            set_rls_context(owner_user)
 
         now = timezone.now()
         job.status = AICalorieLog.Status.PENDING_USER_REVIEW
@@ -150,7 +145,7 @@ def complete_job(
             update_fields.append('segmented_image_url')
 
         job.save(update_fields=update_fields)
-        logger.info(f"Job #{job_id} successfully finalized under owner {owner_user} context (PENDING_USER_REVIEW).")
+        logger.info(f"Job #{job_id} successfully finalized (PENDING_USER_REVIEW).")
         return True
 
 

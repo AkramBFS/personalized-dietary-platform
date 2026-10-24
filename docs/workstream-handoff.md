@@ -229,3 +229,28 @@ Executed in `backend/nutriplatform/entrypoint.sh` prior to launching `gunicorn` 
   ```
   when the Stripe CLI and a test `STRIPE_SECRET_KEY` are present, ensuring the CLI listener always authenticates to the exact same Stripe account as the backend.
 - `scripts/preflight.ps1` and `scripts/preflight.sh` verify (without printing secret values): key prefixes/lengths (`sk_test_`, `pk_test_`, `whsec_`), that `STRIPE_PUBLISHABLE_KEY` is a `pk_` key and not `sk_`, that `stripe listen --print-secret` under `STRIPE_API_KEY` matches `STRIPE_WEBHOOK_SECRET`, no `sk_live_` keys exist, Redis (`6379`) and PostgreSQL (`5432`) bind to loopback only, current DB role (`rolname`, `rolsuper`, `rolbypassrls`), service liveness, and `.env` gitignore status.
+
+
+## 7. Database Role Switch (Release 4, Session 4a)
+
+Branch: `feature/db-role-switch` (from `feature/hardening-secrets`). `AI_ASYNC_PIPELINE=False` is kept.
+
+### 7.1 Migration `client.0010_rls_hardening_and_ai_queue_functions`
+- `rls_ai_calorie_logs_isolation` is the ONLY policy that honours `app.is_system_worker = 'true'`. All other policies check owner / `app.is_staff` only.
+- `premium_subscriptions`: `ENABLE` + `FORCE ROW LEVEL SECURITY`, policy `rls_premium_subscriptions_isolation` (owner via `clients.user_id`, or staff).
+- `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public` for tables and sequences to `nutriplatform_app`.
+- Four `SECURITY DEFINER` functions owned by `postgres` (BYPASSRLS), `SET search_path = pg_catalog, public`, `REVOKE ALL FROM PUBLIC`, `GRANT EXECUTE` to `nutriplatform_app`:
+  `get_ai_queue_cap_metrics()`, `get_ai_queue_position(bigint)`, `evaluate_ai_job_deadline(bigint, integer)`, `get_ai_queue_health(integer)` (staff only, raises 42501 otherwise). Position and deadline functions verify the caller owns the log (or is staff).
+- Reversible; verified forward, reverse (`migrate client 0009`), forward again, on an empty DB and on a copy of `NutriPlat_db`.
+
+### 7.2 Code changes
+- `client/views.py`: no `set_rls_context(is_system_worker=True)` remains in the web tier; the four call sites use the functions via `_db_*` helpers.
+- `client/job_queue.py`: `is_system_worker=True` now sets `app.is_staff='false'`; `complete_job` no longer joins `clients`.
+- Only `claim_next_job`, `complete_job`, `fail_job` (worker) set `is_system_worker`.
+- `utils/media_views.py`, `marketplace/checkout_views.py` (refund webhook) and the management commands use transaction-local RLS context.
+
+### 7.3 Tests
+`client/tests/test_rls_step3_functions.py` (6 tests): function ownership/staff rules, FORCE RLS binds a non-BYPASSRLS definer, `is_system_worker` reaches only `ai_calorie_logs`, web request cannot inject the flag, `premium_subscriptions` isolation, default privileges.
+
+### 7.4 Known test-run caveat
+`users...test_historical_committed_tokens_rejected_and_blacklisted` fails on a stale `--keepdb` test DB (also with these changes stashed) and passes on a fresh DB. Run the suite without `--keepdb` for the release gate.

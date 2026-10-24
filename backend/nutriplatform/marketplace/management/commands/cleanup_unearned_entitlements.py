@@ -78,7 +78,8 @@ class Command(BaseCommand):
         with transaction.atomic():
             if connection.vendor == 'postgresql':
                 with connection.cursor() as cursor:
-                    cursor.execute("SET LOCAL app.is_staff = 'true';")
+                    from nutriplatform.middleware.rls import set_rls_context
+                    set_rls_context(is_staff=True)
 
             # ── Diagnostic Breakdown ──────────────────────────────────────────
             total_db_subs = PremiumSubscription.objects.count()

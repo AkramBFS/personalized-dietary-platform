@@ -147,12 +147,16 @@ class AuthoritativeMediaServeView(APIView):
                     if not request.user.is_authenticated:
                         return Response({'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
                     if not _is_staff_user(request.user):
-                        is_target_client = bool(plan.target_client and plan.target_client.user == request.user)
+                        is_target_client = bool(
+                            plan.target_client_id
+                            and Client.objects.filter(client_id=plan.target_client_id, user=request.user).exists()
+                        )
                         is_creator_nutri = bool(plan.creator and plan.creator.user == request.user)
                         is_assigned_nutri = bool(
-                            plan.target_client and NutritionistPatient.objects.filter(
+                            plan.target_client_id
+                            and NutritionistPatient.objects.filter(
                                 nutritionist__user=request.user,
-                                client=plan.target_client,
+                                client_id=plan.target_client_id,
                             ).exists()
                         )
                         if not (is_target_client or is_creator_nutri or is_assigned_nutri):
