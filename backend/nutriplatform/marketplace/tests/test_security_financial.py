@@ -651,6 +651,64 @@ class SecurityFinancialTests(APITestCase):
             self.assertEqual(resp.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
             self.assertEqual(resp.data.get("code"), "PAYMENTS_UNAVAILABLE")
 
+    def test_payment_intent_allow_redirects_never_and_decline_webhook_keeps_session_pending(self):
+        """
+        Live Stripe test-mode bugfix regression test:
+        1. CheckoutCreateView must pass automatic_payment_methods={'enabled': True, 'allow_redirects': 'never'}
+           to stripe.PaymentIntent.create so card confirmations without a return_url succeed.
+        2. payment_intent.payment_failed webhook must keep CheckoutSession.status == 'pending'
+           (and preserve consultation holds) so retries reuse the session and increment attempt_count.
+        """
+        from unittest.mock import MagicMock
+        self.client.force_authenticate(user=self.client_user)
+
+        mock_intent = MagicMock()
+        mock_intent.id = "pi_live_bugfix_001"
+        mock_intent.client_secret = "pi_live_bugfix_001_secret_abc"
+
+        with patch("stripe.PaymentIntent.create", return_value=mock_intent) as mock_create:
+            with self.settings(STRIPE_SECRET_KEY="sk_test_mock_key"):
+                resp = self.client.post(
+                    "/api/v1/checkout/create/",
+                    {"item_type": "MEAL_PLAN", "item_id": self.plan.id},
+                    format="json",
+                )
+                self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+                mock_create.assert_called_once()
+                _, kwargs = mock_create.call_args
+                self.assertEqual(
+                    kwargs.get("automatic_payment_methods"),
+                    {"enabled": True, "allow_redirects": "never"},
+                )
+
+        checkout_id = resp.data["data"]["checkout_id"]
+        session = CheckoutSession.objects.get(checkout_id=checkout_id)
+
+        # Simulate payment_intent.payment_failed webhook after card decline
+        failed_event = {
+            "id": "evt_decline_001",
+            "type": "payment_intent.payment_failed",
+            "data": {
+                "object": {
+                    "id": "pi_live_bugfix_001",
+                    "status": "requires_payment_method",
+                    "last_payment_error": {"message": "Your card was declined."},
+                }
+            },
+        }
+        with patch("marketplace.stripe_utils.construct_stripe_event", return_value=failed_event):
+            with self.settings(STRIPE_WEBHOOK_SECRET="whsec_mock"):
+                w_resp = self.client.post(
+                    "/api/v1/checkout/webhook/",
+                    data=json.dumps(failed_event),
+                    content_type="application/json",
+                    HTTP_STRIPE_SIGNATURE="t=123,v1=abc",
+                )
+                self.assertEqual(w_resp.status_code, status.HTTP_200_OK)
+
+        session.refresh_from_db()
+        self.assertEqual(session.status, "pending")
+
 
 # ── 11. Restricted Database Role & SECURITY DEFINER Tests ─────────────────────
 

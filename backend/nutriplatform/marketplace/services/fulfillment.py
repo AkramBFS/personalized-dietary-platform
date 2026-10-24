@@ -132,11 +132,12 @@ def fulfill_checkout_session(checkout_id: str, payment_ref: str, verified_amount
             client.save(update_fields=['is_premium'])
 
             # Record system subscription invoice if nutritionist is available or placeholder
+            system_nutri = Nutritionist.objects.order_by('nutritionist_id').first()
             Invoice.objects.get_or_create(
                 transaction_number=payment_ref,
                 defaults={
                     'client': client,
-                    'nutritionist_id': 1, # System / admin nutritionist placeholder
+                    'nutritionist_id': system_nutri.nutritionist_id if system_nutri else 1,
                     'total_paid': amount,
                     'refunded_amount': 0.0,
                     'commission_rate': 0.0,
@@ -161,7 +162,7 @@ def fulfill_checkout_session(checkout_id: str, payment_ref: str, verified_amount
                 consultation.price_paid = amount
                 consultation.save(update_fields=['status', 'price_paid'])
                 slot_acquired = True
-            elif is_late_payment or not consultation:
+            elif is_late_payment or not consultation or consultation.status == 'cancelled':
                 # If late payment or hold expired, check if nutritionist slot can be re-acquired
                 nutri_id = session.item_id
                 target_date = metadata.get('appointment_date')

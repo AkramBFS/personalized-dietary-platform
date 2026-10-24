@@ -1,5 +1,8 @@
+import logging
 from django.db import connection, transaction
 from rest_framework_simplejwt.authentication import JWTAuthentication
+
+logger = logging.getLogger(__name__)
 
 
 def set_rls_context(user=None, is_system_worker: bool = False):

@@ -25,6 +25,7 @@ from .models import (
 from client.models import Client, PremiumSubscription
 from nutritionist.models import Nutritionist
 from users.throttles import PaymentCheckoutRateThrottle
+from nutriplatform.middleware.rls import set_rls_context
 from .services.fulfillment import fulfill_checkout_session
 from . import stripe_utils
 
@@ -318,6 +319,10 @@ class CheckoutCreateView(APIView):
                     intent = stripe.PaymentIntent.create(
                         amount=amount_cents,
                         currency=(session.currency or 'usd').lower(),
+                        automatic_payment_methods={
+                            'enabled': True,
+                            'allow_redirects': 'never',
+                        },
                         metadata={
                             'checkout_id': str(session.checkout_id),
                             'user_id': str(request.user.id),
@@ -498,6 +503,8 @@ class CheckoutConfirmView(APIView):
                         verified_amount=session.resolved_price,
                         source='client_confirm_expired'
                     )
+                    if fulfillment_result.get("status") == "conflict_refunded":
+                        return Response(fulfillment_result, status=status.HTTP_409_CONFLICT)
                     session.refresh_from_db()
                     return Response({
                         "status": "success",
@@ -655,24 +662,38 @@ class StripeWebhookView(APIView):
                 amount_refunded = (charge.get('amount_refunded', 0)) / 100.0
                 total_amount = (charge.get('amount', 0)) / 100.0
 
+                session = CheckoutSession.objects.filter(payment_intent_id=intent_id).first() if intent_id else None
+                if session:
+                    set_rls_context(user=session.user)
+
                 invoice = Invoice.objects.filter(transaction_number=intent_id).first()
                 if invoice:
+                    if not session:
+                        set_rls_context(user=invoice.client.user)
                     invoice.refunded_amount = amount_refunded
                     if amount_refunded >= total_amount:
                         invoice.status = 'refunded'
-                        # Revoke entitlements
+                        # Revoke entitlements on full refund only
                         if invoice.item_type == 'subscription':
                             PremiumSubscription.objects.filter(transaction_number=intent_id).update(status='cancelled')
-                            invoice.client.is_premium = False
-                            invoice.client.save(update_fields=['is_premium'])
+                            if not PremiumSubscription.objects.filter(client=invoice.client, status='active').exists():
+                                invoice.client.is_premium = False
+                                invoice.client.save(update_fields=['is_premium'])
                         elif invoice.item_type == 'plan':
-                            UserPlan.objects.filter(client=invoice.client).update(status='refunded')
+                            plan_qs = UserPlan.objects.filter(client=invoice.client)
+                            if session and session.item_id:
+                                plan_qs = plan_qs.filter(plan_id=session.item_id)
+                            plan_qs.update(status='refunded')
                         elif invoice.item_type in ('consultation_advice', 'consultation_custom'):
-                            Consultation.objects.filter(
+                            hold_id = (session.metadata or {}).get('consultation_hold_id') if session else None
+                            cons_qs = Consultation.objects.filter(
                                 client=invoice.client,
                                 nutritionist=invoice.nutritionist,
                                 price_paid__gt=0
-                            ).update(status='cancelled')
+                            )
+                            if hold_id:
+                                cons_qs = cons_qs.filter(id=hold_id)
+                            cons_qs.update(status='cancelled')
                     else:
                         invoice.status = 'partially_refunded'
                     invoice.save(update_fields=['refunded_amount', 'status'])
@@ -684,18 +705,23 @@ class StripeWebhookView(APIView):
                 intent_id = dispute.get('payment_intent')
                 logger.critical(f"[Webhook] Charge dispute created! Charge: {charge_id}, Intent: {intent_id}")
                 if intent_id:
+                    session = CheckoutSession.objects.filter(payment_intent_id=intent_id).first()
+                    if session:
+                        set_rls_context(user=session.user)
                     Invoice.objects.filter(transaction_number=intent_id).update(status='disputed')
 
             elif event_type == 'payment_intent.payment_failed':
                 intent = event['data']['object']
                 intent_id = intent.get('id')
                 session = CheckoutSession.objects.filter(payment_intent_id=intent_id).first()
-                if session:
-                    session.status = 'failed'
-                    session.save(update_fields=['status'])
-                    # If consultation hold was reserved, cancel it to free the slot
-                    hold_id = session.metadata.get('consultation_hold_id') if session.metadata else None
-                    if hold_id:
-                        Consultation.objects.filter(id=hold_id, status='pending_payment').update(status='cancelled')
+                if session and session.status == 'pending':
+                    last_err = intent.get('last_payment_error') or {}
+                    err_msg = last_err.get('message') if isinstance(last_err, dict) else str(last_err)
+                    curr_meta = dict(session.metadata or {})
+                    if err_msg:
+                        curr_meta['last_payment_error'] = err_msg
+                        session.metadata = curr_meta
+                        session.save(update_fields=['metadata'])
+                    logger.info(f"[Webhook] Recorded payment failure on pending session {session.checkout_id} (intent {intent_id})")
 
         return Response({"status": "success", "received": True})
