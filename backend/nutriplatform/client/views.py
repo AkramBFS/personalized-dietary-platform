@@ -305,7 +305,7 @@ class UserPlanListView(APIView):
 
         user_plans = UserPlan.objects.filter(
             client=client
-        ).select_related('plan').order_by('-purchased_at')
+        ).exclude(status='refunded').select_related('plan').order_by('-purchased_at')
 
         serializer = UserPlanListSerializer(user_plans, many=True)
         return Response({"status": "success", "data": serializer.data})
@@ -326,6 +326,13 @@ class UserPlanContentView(APIView):
             )
         except UserPlan.DoesNotExist:
             return Response({"status": "error", "message": "Plan not found."}, status=404)
+
+        if user_plan.status == 'refunded':
+            return Response({
+                "status": "error",
+                "message": "Access to this meal plan has been revoked following a refund.",
+                "code": "PLAN_REFUNDED",
+            }, status=status.HTTP_403_FORBIDDEN)
 
         # Get day index from query param or use current
         day_index = request.query_params.get('day', user_plan.current_day_index)

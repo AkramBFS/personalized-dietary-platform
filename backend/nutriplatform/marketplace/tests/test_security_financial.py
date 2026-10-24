@@ -759,6 +759,85 @@ class SecurityFinancialTests(APITestCase):
         session.refresh_from_db()
         self.assertEqual(session.metadata.get("attempt_count"), 2)
 
+    def test_refunded_meal_plan_revokes_content_and_list_access(self):
+        """
+        Live Stripe test-mode bugfix regression test:
+        When a full charge.refunded webhook marks a UserPlan as status='refunded',
+        the client must no longer be able to read its day content (403 PLAN_REFUNDED)
+        or see it in their active/completed user-plans list.
+        """
+        self.plan.content_json = [{"day_index": 0, "breakfast": {"name": "Oats"}}]
+        self.plan.save(update_fields=["content_json"])
+        user_plan = UserPlan.objects.create(
+            client=self.client_profile,
+            plan=self.plan,
+            current_day_index=0,
+            status="active",
+        )
+        session = CheckoutSession.objects.create(
+            user=self.client_user,
+            item_type="MEAL_PLAN",
+            item_id=self.plan.id,
+            resolved_price=30.00,
+            currency="usd",
+            status="confirmed",
+            payment_intent_id="pi_refund_access_test_001",
+            expires_at=timezone.now() + datetime.timedelta(minutes=30),
+        )
+        Invoice.objects.create(
+            client=self.client_profile,
+            nutritionist=self.nutritionist_profile,
+            transaction_number="pi_refund_access_test_001",
+            total_paid=30.00,
+            refunded_amount=0.0,
+            status="paid",
+            commission_rate=0.10,
+            net_earnings=27.00,
+            item_type="plan",
+        )
+
+        # Before refund: content and list access succeed
+        self.client.force_authenticate(user=self.client_user)
+        r_before = self.client.get(f"/api/v1/client/user-plans/{user_plan.id}/content/")
+        self.assertEqual(r_before.status_code, status.HTTP_200_OK)
+
+        # Full refund webhook arrives
+        refund_event = {
+            "id": "evt_full_refund_access_001",
+            "type": "charge.refunded",
+            "data": {
+                "object": {
+                    "id": "ch_refund_access_001",
+                    "payment_intent": "pi_refund_access_test_001",
+                    "amount": 3000,
+                    "amount_refunded": 3000,
+                }
+            },
+        }
+        with patch("marketplace.stripe_utils.construct_stripe_event", return_value=refund_event):
+            with self.settings(STRIPE_WEBHOOK_SECRET="whsec_mock"):
+                w_resp = self.client.post(
+                    "/api/v1/checkout/webhook/",
+                    data=json.dumps(refund_event),
+                    content_type="application/json",
+                    HTTP_STRIPE_SIGNATURE="t=123,v1=abc",
+                )
+                self.assertEqual(w_resp.status_code, status.HTTP_200_OK)
+
+        user_plan.refresh_from_db()
+        self.assertEqual(user_plan.status, "refunded")
+
+        # After full refund: content endpoint must return 403 PLAN_REFUNDED and list must exclude it
+        self.client.force_authenticate(user=self.client_user)
+        r_after = self.client.get(f"/api/v1/client/user-plans/{user_plan.id}/content/")
+        self.assertEqual(r_after.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(r_after.data.get("code"), "PLAN_REFUNDED")
+
+        r_list = self.client.get("/api/v1/client/user-plans/")
+        self.assertEqual(r_list.status_code, status.HTTP_200_OK)
+        listed_ids = [row["id"] for row in r_list.data["data"]]
+        self.assertNotIn(user_plan.id, listed_ids)
+
 
 # ── 11. Restricted Database Role & SECURITY DEFINER Tests ─────────────────────
 
