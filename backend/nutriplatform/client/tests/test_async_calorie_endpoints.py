@@ -18,6 +18,7 @@ from client.models import Client, AICalorieLog, DailyProgressMetric, PremiumSubs
 from users.models import User
 
 
+@override_settings(AI_ASYNC_PIPELINE=True)
 class AICalorieEndpointsTests(TestCase):
     """Integration tests for Step 5 AI Calorie Tracker endpoints and abuse controls."""
 

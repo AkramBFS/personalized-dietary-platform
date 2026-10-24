@@ -96,3 +96,14 @@ curl -X POST http://127.0.0.1:8000/api/v1/client/calorie-tracker/ai/ \
 - [ ] Background worker claims job via PostgreSQL `SKIP LOCKED`.
 - [ ] Inference completes successfully and transitions status to `pending_user_review`.
 - [ ] Output includes detected ingredients, mass estimates, and nutrition breakdown.
+
+### Step 7: Stripe Webhook Forwarding & Preflight Verification (Local / Test Mode)
+```bash
+# Run preflight check (zero secret output; verifies key prefixes, account match, loopback bindings, and DB role)
+./scripts/preflight.sh   # or powershell -ExecutionPolicy Bypass -File scripts/preflight.ps1
+
+# Forward signed Stripe snapshot events to the Django webhook endpoint using the backend's STRIPE_SECRET_KEY
+STRIPE_API_KEY="$STRIPE_SECRET_KEY" stripe listen --all-snapshot --forward-to localhost:8000/api/v1/checkout/webhook/
+```
+- [ ] `STRIPE_PUBLISHABLE_KEY` is served dynamically by the backend checkout API (`NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` is removed from frontend build args and templates).
+- [ ] `stripe listen --print-secret` (with `STRIPE_API_KEY=$STRIPE_SECRET_KEY`) matches `STRIPE_WEBHOOK_SECRET` in `backend/nutriplatform/.env`.

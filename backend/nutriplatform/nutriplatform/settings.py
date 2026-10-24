@@ -353,7 +353,7 @@ AI_IMAGE_ALLOWED_FORMATS = [
 ]
 
 # Settings-based abuse & queue limits
-AI_ASYNC_PIPELINE = config('AI_ASYNC_PIPELINE', default=True, cast=bool)  # Async background queue vs inline sync fallback
+AI_ASYNC_PIPELINE = config('AI_ASYNC_PIPELINE', default=False, cast=bool)  # Async background queue vs inline sync fallback
 # One outbound call per attempt: connect + read. The AI service performs the nutrition lookup itself
 # (10s httpx timeout inside the service), so nutrition time is covered by the read timeout, not added on top.
 AI_SERVICE_CONNECT_TIMEOUT = config('AI_SERVICE_CONNECT_TIMEOUT', default=10, cast=int)

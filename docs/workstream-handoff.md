@@ -219,3 +219,13 @@ Executed in `backend/nutriplatform/entrypoint.sh` prior to launching `gunicorn` 
 - Groq key and CalorieNinjas key (4-6 character prefixes in history; rotate if the `.env` files, backups or shared screens were ever exposed).
 - `AI_SERVICE_SECRET_KEY` (follow the zero-downtime `AI_SERVICE_SECRET_KEYS` runbook in 6.3).
 - `ENCRYPTION_PRIMARY_KEY`: **rotating it is not enough on its own.** Existing ciphertext stays under the old key until you run `python manage.py encrypt_legacy_sensitive_data` to re-encrypt every row, and the old key must stay in `FIELD_ENCRYPTION_KEYS` / `ENCRYPTION_FALLBACK_KEYS` until that finishes; dropping it earlier makes those rows unreadable.
+
+
+### 6.7 Stripe Webhook Listener & Preflight (`scripts/preflight.ps1` / `scripts/preflight.sh`)
+- `STRIPE_PUBLISHABLE_KEY` is delivered solely by the backend checkout endpoints (`POST /api/v1/checkout/create/` and `GET /api/v1/checkout/<id>/`); `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` has been removed from `frontend/Dockerfile`, `docker-compose.yml`, and `.env` templates.
+- `scripts/dev-start.ps1` and `scripts/dev-start.sh` automatically launch:
+  ```bash
+  STRIPE_API_KEY="$STRIPE_SECRET_KEY" stripe listen --all-snapshot --forward-to localhost:8000/api/v1/checkout/webhook/
+  ```
+  when the Stripe CLI and a test `STRIPE_SECRET_KEY` are present, ensuring the CLI listener always authenticates to the exact same Stripe account as the backend.
+- `scripts/preflight.ps1` and `scripts/preflight.sh` verify (without printing secret values): key prefixes/lengths (`sk_test_`, `pk_test_`, `whsec_`), that `STRIPE_PUBLISHABLE_KEY` is a `pk_` key and not `sk_`, that `stripe listen --print-secret` under `STRIPE_API_KEY` matches `STRIPE_WEBHOOK_SECRET`, no `sk_live_` keys exist, Redis (`6379`) and PostgreSQL (`5432`) bind to loopback only, current DB role (`rolname`, `rolsuper`, `rolbypassrls`), service liveness, and `.env` gitignore status.

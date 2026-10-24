@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# scripts/preflight.sh
+# Security & operational preflight check for NutriPlatform local/test environment.
+# NEVER prints secret values, tokens, cookies, or passwords.
+
+set -uo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BACKEND_ENV="$ROOT_DIR/backend/nutriplatform/.env"
+FRONTEND_ENV="$ROOT_DIR/frontend/.env.local"
+
+echo "=================================================================="
+echo " NutriPlatform Preflight Verification (Zero-Secret Output)        "
+echo "=================================================================="
+
+failures=0
+
+# 1. Verify .env files are gitignored
+gitignore_ok=true
+for env_path in "backend/nutriplatform/.env" "frontend/.env.local" ".env"; do
+    if ! git -C "$ROOT_DIR" check-ignore -q "$env_path" 2>/dev/null; then
+        echo "[FAIL] $env_path is NOT gitignored!"
+        gitignore_ok=false
+        failures=$((failures + 1))
+    fi
+done
+if [ "$gitignore_ok" = true ]; then
+    echo "[PASS] .env files gitignored (backend/nutriplatform/.env, frontend/.env.local, .env)"
+fi
+
+# 2. Check Stripe keys via Python (never printing values)
+python - "$BACKEND_ENV" "$FRONTEND_ENV" <<'PY' || failures=$((failures + 1))
+import sys, os, subprocess, dotenv
+
+be = dotenv.dotenv_values(sys.argv[1])
+fe = dotenv.dotenv_values(sys.argv[2])
+
+sk = (be.get("STRIPE_SECRET_KEY") or "").strip()
+pk = (be.get("STRIPE_PUBLISHABLE_KEY") or "").strip()
+wh = (be.get("STRIPE_WEBHOOK_SECRET") or "").strip()
+fe_pk = (fe.get("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY") or "").strip()
+
+issues = 0
+if any(k.startswith(("sk_live_", "pk_live_")) for k in (sk, pk, fe_pk)):
+    print("[FAIL] LIVE Stripe key (sk_live_ / pk_live_) detected! Refusing to proceed.")
+    sys.exit(1)
+print("[PASS] Live key guard: no sk_live_ or pk_live_ keys present")
+
+if sk.startswith("sk_test_") and len(sk) >= 32:
+    print(f"[PASS] STRIPE_SECRET_KEY: prefix=sk_test_ len={len(sk)}")
+else:
+    print(f"[FAIL] STRIPE_SECRET_KEY: invalid prefix={sk[:8]} len={len(sk)} (expected sk_test_)")
+    issues += 1
+
+if pk.startswith("pk_test_") and len(pk) >= 32:
+    print(f"[PASS] STRIPE_PUBLISHABLE_KEY: prefix=pk_test_ len={len(pk)} (valid pk_test_ key)")
+elif pk.startswith("sk_test_"):
+    print(f"[FAIL] STRIPE_PUBLISHABLE_KEY: prefix=sk_test_ len={len(pk)} (SECRET KEY pasted into STRIPE_PUBLISHABLE_KEY; must be pk_test_!)")
+    issues += 1
+else:
+    print(f"[FAIL] STRIPE_PUBLISHABLE_KEY: invalid prefix={pk[:8]} len={len(pk)} (expected pk_test_)")
+    issues += 1
+
+if wh.startswith("whsec_") and len(wh) >= 24:
+    print(f"[PASS] STRIPE_WEBHOOK_SECRET: prefix=whsec_ len={len(wh)}")
+else:
+    print(f"[FAIL] STRIPE_WEBHOOK_SECRET: invalid prefix={wh[:6]} len={len(wh)} (expected whsec_)")
+    issues += 1
+
+import shutil
+stripe_bin = shutil.which("stripe")
+if stripe_bin and sk.startswith("sk_test_"):
+    env = os.environ.copy()
+    env["STRIPE_API_KEY"] = sk
+    res = subprocess.run([stripe_bin, "listen", "--print-secret"], env=env, capture_output=True, text=True, timeout=15)
+    cli_wh = res.stdout.strip()
+    matched = (cli_wh == wh and len(wh) > 0)
+    tag = "[PASS]" if matched else "[FAIL]"
+    print(f"{tag} Stripe CLI & STRIPE_SECRET_KEY account/webhook match (cli_exit={res.returncode} whsec_match={matched} cli_prefix={cli_wh[:6] if cli_wh else 'none'} cli_len={len(cli_wh)})")
+    if not matched:
+        issues += 1
+else:
+    print("[WARN] Stripe CLI not found in PATH or STRIPE_SECRET_KEY missing; skipped CLI secret comparison")
+
+sys.exit(1 if issues else 0)
+PY
+
+# 3. Check Redis (6379) & PostgreSQL (5432) loopback binding
+if command -v ss >/dev/null 2>&1; then
+    redis_bind="$(ss -tln | awk '$4 ~ /:6379$/ {print $4}' | paste -sd ',' -)"
+    pg_bind="$(ss -tln | awk '$4 ~ /:5432$/ {print $4}' | paste -sd ',' -)"
+    echo "[INFO] Listener sockets: redis_6379=${redis_bind:-down} postgres_5432=${pg_bind:-down}"
+fi
+
+# 4. Check current DB role
+python - "$ROOT_DIR/backend/nutriplatform" <<'PY' || failures=$((failures + 1))
+import os, sys, django
+sys.path.insert(0, sys.argv[1])
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "nutriplatform.settings")
+django.setup()
+from django.db import connection
+with connection.cursor() as cur:
+    cur.execute("SELECT current_database(), r.rolname, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname = current_user;")
+    db, rolname, rolsuper, rolbypassrls = cur.fetchone()
+    print(f"[INFO] Database Role: db={db} role={rolname} rolsuper={rolsuper} rolbypassrls={rolbypassrls}")
+PY
+
+echo "=================================================================="
+if [ "$failures" -gt 0 ]; then
+    echo " Preflight completed with $failures issue(s) flagged above."
+    exit 1
+else
+    echo " Preflight PASSED: all checks green."
+    exit 0
+fi

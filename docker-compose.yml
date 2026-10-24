@@ -199,7 +199,6 @@ services:
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost}
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/backend/}
         NEXT_PUBLIC_DJANGO_ORIGIN: ${NEXT_PUBLIC_DJANGO_ORIGIN:-http://backend:8000}
-        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-pk_test_placeholder}
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-1x00000000000000000000AA}
     container_name: nutriplatform_frontend
     restart: unless-stopped

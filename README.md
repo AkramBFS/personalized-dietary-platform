@@ -241,9 +241,13 @@ sequenceDiagram
 
 ### Payments in development
 
-1. Create a Stripe account, stay in **test mode**, and copy the `sk_test_` and `pk_test_` keys.
-2. Run the webhook forwarder: `stripe listen --forward-to localhost:8000/api/v1/checkout/webhook/`.
-3. Put the `whsec_` it prints in `backend/nutriplatform/.env`.
+1. Create a Stripe account, stay in **test mode**, and copy `STRIPE_SECRET_KEY` (`sk_test_...`) and `STRIPE_PUBLISHABLE_KEY` (`pk_test_...`) into `backend/nutriplatform/.env` (the frontend receives `publishable_key` dynamically from the backend checkout API).
+2. Run the webhook forwarder using the same Stripe account key:
+   ```bash
+   STRIPE_API_KEY="$STRIPE_SECRET_KEY" stripe listen --all-snapshot --forward-to localhost:8000/api/v1/checkout/webhook/
+   ```
+   (`scripts/dev-start.ps1` and `scripts/dev-start.sh` launch this automatically when Stripe CLI and `STRIPE_SECRET_KEY` are present; run `scripts/preflight.ps1` or `scripts/preflight.sh` to verify key prefixes and webhook secret alignment without printing secret values.)
+3. Put the `whsec_` printed by `stripe listen --print-secret` in `backend/nutriplatform/.env` as `STRIPE_WEBHOOK_SECRET`.
 4. Test cards: `4242 4242 4242 4242` (success), `4000 0025 0000 3155` (3D Secure), `4000 0000 0000 9995` (decline).
 5. No Stripe account? Set `PAYMENTS_MODE=fake` (refused when `DEBUG=False`).
 
@@ -376,13 +380,12 @@ This brings up PostgreSQL, Redis, migrations, the Django backend, the AI worker,
 | `SECRET_KEY` | backend | Django signing key |
 | `DB_*` | backend | PostgreSQL connection |
 | `FIELD_ENCRYPTION_KEYS` | backend | Fernet key list for encrypted health fields |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | backend | Payments |
+| `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` | backend | Stripe payments (`publishable_key` is served to the frontend via checkout API) |
 | `PAYMENTS_MODE` | backend | `stripe` (default) or `fake` (DEBUG only) |
 | `GROQ_API_KEY` | backend | Chatbot |
 | `AI_SERVICE_URL`, `AI_SERVICE_SECRET_KEY` | backend, worker, AI service | Internal AI service authentication |
 | `AI_ASYNC_PIPELINE` | backend | `True` for the async queue, `False` for the synchronous fallback |
 | `AI_ONNX_INTRA_THREADS` | AI service | ONNX threads (match the container CPU limit) |
-| `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | frontend | Baked in at build time (Docker build arg) |
 
 Templates: `backend/nutriplatform/.env.example`, `ai-service/food_api/.env.example`,
 `frontend/.env.example`, `.env.docker.example`. Never commit real `.env` files.
