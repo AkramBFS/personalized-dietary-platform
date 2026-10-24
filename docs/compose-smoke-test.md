@@ -53,7 +53,9 @@ docker compose up -d
 docker compose ps
 ```
 - [ ] `ai-service` publishes **no host ports** (only reachable internally via `http://ai-service:8001` on `internal_ai_net`).
-- [ ] `backend` only exposes `http://127.0.0.1:8000` or reverse proxy port.
+- [ ] `backend` publishes **no host ports** (`expose: ["8000"]` on `backend_net` only; never directly reachable from outside the Docker network).
+- [ ] `entrypoint.sh` executes `python manage.py check -t nutriplatform --database default` before `gunicorn` starts (note: an empty `SECRET_KEY` fails immediately inside Django's settings bootstrap before `E001`, and `E004` requires non-empty `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET` whenever `DEBUG=False`).
+- [ ] Note: Content-Security-Policy in `frontend/next.config.ts` retains `'unsafe-eval' 'unsafe-inline'` in `script-src` and is unverified in a live browser with Stripe Elements without those directives.
 
 ### Step 5: Backend Liveness & Readiness Checks
 ```bash

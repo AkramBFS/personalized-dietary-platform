@@ -148,4 +148,51 @@ All media requests are routed exclusively through Django's `AuthoritativeMediaSe
    - Deploy backend code removing `static(settings.MEDIA_URL)` and mounting `AuthoritativeMediaServeView`.
    - Deploy Next.js frontend with `/api/backend/media/[...path]` route handler and updated `resolveApiUrl`.
 4. **Release 3 Note (Throttling Scope)**:
-   - In Release 3 (Rate Limiting & Throttling), `/media/<path:file_path>` must be assigned a dedicated DRF throttle scope (`media_serving`) to prevent volumetric download abuse or slowloris file reads.
+   - `/media/<path:file_path>` is assigned a dedicated DRF throttle scope (`media_serving`, default `300/minute` via `MediaServingRateThrottle`) to prevent volumetric download abuse without exhausting general API budgets.
+
+---
+
+## 6. Configuration Hardening, Boot Checks & Secrets Hygiene (Release 3)
+
+### 6.1 Host, Transport, Proxy & Client-IP Forwarding Rules
+1. **`ALLOWED_HOSTS`**:
+   - Driven by `ALLOWED_HOSTS` env var (default `localhost,127.0.0.1,[::1],backend,frontend`). `testserver` is appended only when `TESTING=True` and is never in the production default list.
+2. **Client-IP Extraction (`TRUSTED_PROXY_HOPS` & `NUM_PROXIES`)**:
+   - Next.js BFF routes (`frontend/src/lib/proxyHeaders.ts`) and Django (`users/throttles.py:get_client_ip`) default to `TRUSTED_PROXY_HOPS=0` and `NUM_PROXIES=0`.
+   - When `<= 0`, client-supplied `X-Forwarded-For` and `CF-Connecting-IP` headers are completely ignored/stripped.
+   - When `> 0`, both layers select the hop `N` positions from the right (`hops[len(hops) - N]`), and if `X-Forwarded-For` has fewer than `N` hops or is absent, they refuse to trust any client-supplied value and fall back to `undefined` / `REMOTE_ADDR`.
+   - **Critical Security Warning**: Setting `TRUSTED_PROXY_HOPS=1` or `NUM_PROXIES=1` **without** a real ingress reverse proxy (Caddy/nginx/Cloudflare) in front of Next.js that overwrites/appends `X-Forwarded-For` from the TCP peer is **spoofable** by any client. Furthermore, in `docker-compose.yml`, `backend` uses `expose: ["8000"]` (not host `ports:`) so nothing outside `backend_net` can bypass Next.js to send forged `X-Forwarded-For` headers directly to Gunicorn.
+3. **HSTS & CSP Notes**:
+   - Both Django (`SECURE_HSTS_SECONDS`) and Next.js (`frontend/next.config.ts`) use a conservative `max-age=300` without `preload` or `includeSubDomains`.
+   - The Content-Security-Policy in `frontend/next.config.ts` retains `'unsafe-eval' 'unsafe-inline'` in `script-src` for Release 3 and is **unverified in a real browser with live Stripe Elements** without those directives.
+
+### 6.2 Boot Checks (`python manage.py check -t nutriplatform --database default`)
+Executed in `backend/nutriplatform/entrypoint.sh` prior to launching `gunicorn` (never via `--deploy` and never inside `wsgi.py` or `AppConfig.ready()`):
+- **`nutriplatform.E001` (`SECRET_KEY`)**: Rejects keys `< 32` chars, starting with `django-insecure-`, or matching known placeholders when `DEBUG=False`. *(Note: an empty `SECRET_KEY=""` fails earlier inside Django's own settings bootstrap with `ImproperlyConfigured: The SECRET_KEY setting must not be empty.` before system checks run.)*
+- **`nutriplatform.E002` (`AI_SERVICE_SECRET_KEY` / `AI_SERVICE_SECRET_KEYS`)**: Rejects missing, `< 16` char, or placeholder shared secrets when `DEBUG=False`.
+- **`nutriplatform.E003` (`FIELD_ENCRYPTION_KEYS` / `ENCRYPTION_PRIMARY_KEY`)**: Rejects missing or known test-placeholder Fernet keys when `DEBUG=False`.
+- **`nutriplatform.E004` (`STRIPE_SECRET_KEY` & `STRIPE_WEBHOOK_SECRET`)**: Requires non-empty, non-placeholder Stripe keys for any `DEBUG=False` boot (`PAYMENTS_MODE=fake` is only permitted when `DEBUG=True`).
+- **`nutriplatform.E005` (`PAYMENTS_MODE`)**: Forbids `PAYMENTS_MODE='fake'` when `DEBUG=False`.
+- **`nutriplatform.W001` / `nutriplatform.E006` (Runtime DB Role)**: Queries `pg_roles` on `--database default`. Emits `nutriplatform.W001` Warning in Release 3 (`DB_REQUIRE_RESTRICTED_ROLE=False`), upgrades to `nutriplatform.E006` Error in Release 4 (`DB_REQUIRE_RESTRICTED_ROLE=True`), and supports emergency break-glass (`ALLOW_SUPERUSER_DB_ROLE=True`, which logs `CRITICAL` and downgrades to `W001`).
+
+### 6.3 Secret Rotation Checklist & Zero-Downtime Runbook
+1. **Restricted Database Role (`nutriplatform_app`) Password Rotation**:
+   - Do **not** edit applied migration `client/migrations/0006_force_row_level_security.py`.
+   - Rotate via `scripts/rotate_db_role_password.sql`:
+     ```bash
+     NEW_APP_DB_PASSWORD="<strong-random-password>" ./scripts/rotate_db_role_password.sh
+     ```
+   - Update `DB_PASSWORD` in `.env` when switching `DB_USER=nutriplatform_app` in Release 4.
+2. **Field Encryption Keys (`MultiFernet` Zero-Downtime Rotation)**:
+   - Generate a new Fernet key: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+   - Set `FIELD_ENCRYPTION_KEYS=<new_fernet_key>,<old_fernet_key>` (or `ENCRYPTION_PRIMARY_KEY=<new_fernet_key>` and `ENCRYPTION_FALLBACK_KEYS=<old_fernet_key>`) in `.env` and restart `backend` and `worker`. `MultiFernet` encrypts all new writes with `<new_fernet_key>` while transparently decrypting existing rows encrypted with `<old_fernet_key>`.
+   - Re-encrypt existing rows and retire `<old_fernet_key>` from `FIELD_ENCRYPTION_KEYS`.
+3. **Internal AI Service Shared Secret (`AI_SERVICE_SECRET_KEYS`)**:
+   - Generate a new 32-byte hex secret: `python -c "import secrets; print(secrets.token_hex(32))"`.
+   - Step 1: Set `AI_SERVICE_SECRET_KEYS=<new_secret>,<old_secret>` on `ai-service` first and restart `ai-service` (it accepts both keys during rotation).
+   - Step 2: Set `AI_SERVICE_SECRET_KEY=<new_secret>` (or `AI_SERVICE_SECRET_KEYS=<new_secret>,<old_secret>`) on `backend` and `worker` and restart them.
+   - Step 3: Remove `<old_secret>` from `AI_SERVICE_SECRET_KEYS` on `ai-service`.
+4. **Django `SECRET_KEY`, Stripe, Groq & CalorieNinjas Keys**:
+   - Rotating `SECRET_KEY` invalidates active JWTs; run `python manage.py flushexpiredtokens` after rotation.
+   - Rotate `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `GROQ_API_KEY`, and `CALORIE_NINJAS_KEY` in the provider dashboards, update `.env`, and restart `backend` and `worker`.
+
