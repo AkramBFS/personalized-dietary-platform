@@ -274,7 +274,9 @@ class LoginSerializer(serializers.Serializer):
     def validate(self, data):
         request = self.context.get('request')
         django_request = getattr(request, '_request', request)
-        user = authenticate(request=django_request, email=data['email'], password=data['password'])
+        normalized_email = str(data.get('email') or '').strip().lower()
+        data['email'] = normalized_email
+        user = authenticate(request=django_request, email=normalized_email, password=data['password'])
 
         if not user:
             raise serializers.ValidationError("Invalid email or password.")

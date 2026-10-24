@@ -17,10 +17,12 @@ ALLOWED_HOSTS = [
     h.strip()
     for h in config(
         'ALLOWED_HOSTS',
-        default='localhost,127.0.0.1,[::1],backend,frontend,testserver',
+        default='localhost,127.0.0.1,[::1],backend,frontend',
     ).split(',')
     if h.strip()
 ]
+if TESTING and 'testserver' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append('testserver')
 
 # ─── Applications ────────────────────────────────────────────────────────────
 DJANGO_APPS = [
@@ -87,6 +89,7 @@ AXES_FAILURE_LIMIT       = config('AXES_FAILURE_LIMIT', default=5, cast=int)
 AXES_COOLOFF_TIME        = config('AXES_COOLOFF_TIME', default=0.5, cast=float)  # 30 minutes
 AXES_LOCKOUT_PARAMETERS  = [['username', 'ip_address']]
 AXES_USERNAME_FORM_FIELD = 'email'
+AXES_USERNAME_CALLABLE   = 'users.throttles.get_axes_username'
 AXES_LOCKOUT_CALLABLE    = 'users.throttles.axes_lockout_response'
 AXES_RESET_ON_SUCCESS    = True
 AXES_CLIENT_IP_CALLABLE  = 'users.throttles.get_client_ip'

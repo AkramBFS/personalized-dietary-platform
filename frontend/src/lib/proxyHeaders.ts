@@ -42,9 +42,8 @@ export function extractTrustedClientIp(request: NextRequest): string | undefined
       .split(",")
       .map((h) => h.trim())
       .filter(Boolean);
-    if (hops.length > 0) {
-      const idx = Math.max(0, hops.length - trustedHops);
-      return hops[idx];
+    if (hops.length >= trustedHops) {
+      return hops[hops.length - trustedHops];
     }
   }
 

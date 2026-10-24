@@ -67,7 +67,10 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
       const globalHeaders = headerGroups[0].headers;
       const headerMap = new Map(globalHeaders.map((h: { key: string; value: string }) => [h.key, h.value]));
 
-      expect(headerMap.get("Strict-Transport-Security")).toContain("max-age=63072000");
+      const hsts = headerMap.get("Strict-Transport-Security");
+      expect(hsts).toBe("max-age=300");
+      expect(hsts).not.toContain("preload");
+      expect(hsts).not.toContain("includeSubDomains");
       expect(headerMap.get("X-Content-Type-Options")).toBe("nosniff");
       expect(headerMap.get("X-Frame-Options")).toBe("DENY");
       expect(headerMap.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
@@ -177,6 +180,25 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
       });
     });
 
+    it("rejects X-Forwarded-For shorter than TRUSTED_PROXY_HOPS or absent without trusting client value", async () => {
+      const { extractTrustedClientIp, buildForwardedHeaders } = await import("./proxyHeaders");
+      process.env.TRUSTED_PROXY_HOPS = "2";
+      const shortReq = new NextRequest("http://localhost:3000/api/backend/client/profile/", {
+        method: "GET",
+        headers: {
+          "x-forwarded-for": "198.51.100.1",
+        },
+      });
+      expect(extractTrustedClientIp(shortReq)).toBeUndefined();
+      expect(buildForwardedHeaders(shortReq)).toEqual({});
+
+      const absentReq = new NextRequest("http://localhost:3000/api/backend/client/profile/", {
+        method: "GET",
+      });
+      expect(extractTrustedClientIp(absentReq)).toBeUndefined();
+      expect(buildForwardedHeaders(absentReq)).toEqual({});
+    });
+
     it("honors COOKIE_SECURE override for plain-HTTP VM vs HTTPS deployments", async () => {
       const { isCookieSecure } = await import("./proxyHeaders");
       process.env.COOKIE_SECURE = "false";
@@ -184,6 +206,31 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
 
       process.env.COOKIE_SECURE = "true";
       expect(isCookieSecure()).toBe(true);
+    });
+
+    it("forwards HTTP 429 lockout message from Django through /api/auth/login", async () => {
+      const { POST } = await import("../app/api/auth/login/route");
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 429,
+        json: async () => ({
+          status: "error",
+          error_code: "TOO_MANY_REQUESTS",
+          message: "Too many failed login attempts. Account temporarily locked. Please try again in 30 minutes.",
+        }),
+      } as unknown as Response);
+
+      const req = new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "locked@example.com", password: "ValidPassword123!" }),
+      });
+
+      const res = await POST(req);
+      const body = await res.json();
+      expect(res.status).toBe(429);
+      expect(body.error_code).toBe("TOO_MANY_REQUESTS");
+      expect(body.message).toContain("Account temporarily locked");
     });
   });
 });

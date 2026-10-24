@@ -38,11 +38,50 @@ def get_client_ip(request):
     x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
     if x_forwarded_for:
         hops = [hop.strip() for hop in x_forwarded_for.split(',') if hop.strip()]
-        if hops:
-            idx = max(0, len(hops) - num_proxies)
-            return hops[idx]
+        if len(hops) >= num_proxies:
+            return hops[len(hops) - num_proxies]
 
     return remote_addr
+
+
+def _extract_normalized_email(request, credentials=None) -> str:
+    """
+    Extracts and normalizes (strip + lowercase) the login email from credentials or request.
+    Ensures case/whitespace variations hit the same axes and composite throttle buckets.
+    """
+    if isinstance(credentials, dict):
+        raw = credentials.get('email') or credentials.get('username')
+        if raw:
+            return str(raw).strip().lower()
+
+    if not request:
+        return ''
+
+    data = getattr(request, 'data', None)
+    if isinstance(data, dict) and data.get('email'):
+        return str(data['email']).strip().lower()
+    if hasattr(request, 'POST') and request.POST.get('email'):
+        return str(request.POST['email']).strip().lower()
+
+    try:
+        import json
+        body_bytes = getattr(request, 'body', b'')
+        if body_bytes:
+            parsed = json.loads(body_bytes.decode('utf-8'))
+            if isinstance(parsed, dict) and parsed.get('email'):
+                return str(parsed['email']).strip().lower()
+    except Exception:
+        pass
+
+    return ''
+
+
+def get_axes_username(request, credentials=None):
+    """
+    AXES_USERNAME_CALLABLE normalizing the email (strip + lowercase) before lockout evaluation.
+    """
+    email = _extract_normalized_email(request, credentials)
+    return email or None
 
 
 def axes_lockout_response(request, credentials=None):
@@ -58,10 +97,14 @@ def axes_lockout_response(request, credentials=None):
 
 class FailOpenThrottleMixin:
     """
-    Ensures DRF throttles read their rate dynamically from settings on every check
+    Ensures DRF throttles read their rate dynamically from settings on every check,
+    use the proxy-hardened get_client_ip() for anonymous IP identification,
     and fail open (returning True) if the underlying cache backend raises an exception.
     """
     setting_name = None
+
+    def get_ident(self, request):
+        return get_client_ip(request)
 
     def get_rate(self):
         if self.setting_name:
@@ -152,23 +195,7 @@ class LoginCompositeThrottle(FailOpenThrottleMixin, SimpleRateThrottle):
             return None
 
         ip = get_client_ip(request)
-        email = ''
-        data = getattr(request, 'data', None)
-        if isinstance(data, dict) and data.get('email'):
-            email = str(data['email']).strip().lower()
-        elif hasattr(request, 'POST') and request.POST.get('email'):
-            email = str(request.POST['email']).strip().lower()
-        else:
-            try:
-                import json
-                body_bytes = getattr(request, 'body', b'')
-                if body_bytes:
-                    parsed = json.loads(body_bytes.decode('utf-8'))
-                    if isinstance(parsed, dict) and parsed.get('email'):
-                        email = str(parsed['email']).strip().lower()
-            except Exception:
-                pass
-
+        email = _extract_normalized_email(request)
         ident = f"{ip}_{email}" if email else ip
         return self.cache_format % {
             'scope': self.scope,
