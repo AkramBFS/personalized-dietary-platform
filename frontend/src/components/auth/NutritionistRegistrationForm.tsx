@@ -10,6 +10,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { submitNutritionistRegistration } from "@/app/actions/submitNutritionistRegistration";
+import { getUserFacingErrorMessage } from "@/lib/errorMessages";
 import { nutritionistRegistrationSchema } from "@/lib/constants";
 import { Logo } from "../layout/logo";
 import {
@@ -302,9 +303,10 @@ export default function NutritionistRegistrationForm() {
         setErrors({});
       } catch (error) {
         setServerError(
-          error instanceof Error
-            ? error.message
-            : "Something went wrong while submitting your registration.",
+          getUserFacingErrorMessage(
+            error,
+            "Something went wrong while submitting your registration.",
+          ),
         );
       }
     });

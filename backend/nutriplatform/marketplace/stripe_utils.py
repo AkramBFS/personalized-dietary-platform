@@ -60,7 +60,7 @@ def verify_stripe_payment_intent(
             intent = intent.to_dict()
     except stripe.error.StripeError as e:
         logger.error(f"Stripe PaymentIntent retrieval failed for {payment_intent_id}: {str(e)}")
-        raise ValidationError(f"Invalid PaymentIntent ID or Stripe error: {str(e)}")
+        raise ValidationError("We could not verify this payment.")
 
     # 1. Assert status
     if intent.get("status") != "succeeded":

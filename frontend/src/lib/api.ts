@@ -1,6 +1,12 @@
 import axios from "axios";
 import { buildLoginRedirectUrl, isAuthRequiredError, withAuthHeader } from "./auth";
+import {
+  getUserFacingErrorMessage,
+  PAYMENTS_UNAVAILABLE_MESSAGE,
+} from "./errorMessages";
 import { isPublicPageRoute } from "@/proxy";
+
+export { getUserFacingErrorMessage, PAYMENTS_UNAVAILABLE_MESSAGE };
 
 const isBrowser = typeof window !== "undefined";
 const rawUrl = isBrowser
@@ -312,9 +318,6 @@ export const getNutritionistAvailability = async (id: string, date: string) => {
   return unwrapResponse(response.data);
 };
 
-export const PAYMENTS_UNAVAILABLE_MESSAGE =
-  "Payments are currently unavailable. Please try again later.";
-
 export function extractCheckoutErrorMessage(
   error: unknown,
   fallbackMessage = "Failed to create checkout session. Please try again.",
@@ -331,62 +334,19 @@ export function extractCheckoutErrorMessage(
           error_code?: string;
           message?: string;
           detail?: string;
-          error?: { code?: string; message?: string } | string;
         };
       };
     };
-
     const status = maybeAxios.response?.status ?? maybeAxios.status;
-    const data = maybeAxios.response?.data;
-    const errorCode =
-      data?.code ??
-      data?.error_code ??
-      (typeof data?.error === "object" ? data.error?.code : undefined) ??
+    const code =
+      maybeAxios.response?.data?.code ??
+      maybeAxios.response?.data?.error_code ??
       maybeAxios.code;
-
-    if (status === 503 || errorCode === "PAYMENTS_UNAVAILABLE") {
+    if (status === 503 || code === "PAYMENTS_UNAVAILABLE") {
       return PAYMENTS_UNAVAILABLE_MESSAGE;
     }
-
-    if (
-      status === 401 ||
-      errorCode === "AUTH_REQUIRED" ||
-      errorCode === "UNAUTHORIZED" ||
-      isAuthRequiredError(error)
-    ) {
-      return "Please log in to continue.";
-    }
-
-    const serverMessage =
-      data?.message ??
-      data?.detail ??
-      (typeof data?.error === "object" ? data.error?.message : undefined) ??
-      (typeof data?.error === "string" ? data.error : undefined);
-
-    if (typeof serverMessage === "string" && serverMessage.trim().length > 0) {
-      if (/payments.*unavailable/i.test(serverMessage)) {
-        return PAYMENTS_UNAVAILABLE_MESSAGE;
-      }
-      if (/no refresh token available/i.test(serverMessage)) {
-        return "Please log in to continue.";
-      }
-      return serverMessage.trim();
-    }
   }
-
-  if (error instanceof Error && error.message.trim().length > 0) {
-    if (/payments.*unavailable/i.test(error.message)) {
-      return PAYMENTS_UNAVAILABLE_MESSAGE;
-    }
-    if (/no refresh token available/i.test(error.message)) {
-      return "Please log in to continue.";
-    }
-    if (!/^Request failed with status code \d+$/i.test(error.message.trim())) {
-      return error.message.trim();
-    }
-  }
-
-  return fallbackMessage;
+  return getUserFacingErrorMessage(error, fallbackMessage);
 }
 
 /**

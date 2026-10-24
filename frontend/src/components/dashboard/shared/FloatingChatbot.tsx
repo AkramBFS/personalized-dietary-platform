@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/Input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { sendChatMessage } from "@/lib/chatbot";
+import { getUserFacingErrorMessage } from "@/lib/errorMessages";
 import { Suggestion, Suggestions } from "@/components/ai/suggestion";
 import { useChatbot, type ChatMessage } from "@/context/ChatbotContext";
 
@@ -119,9 +120,9 @@ export function FloatingChatbot() {
       ]);
 
       await simulateTyping(botMessageId, botReply);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setIsLoading(false);
-      setError(err.message || "Something went wrong. Please try again.");
+      setError(getUserFacingErrorMessage(err, "Something went wrong. Please try again."));
     }
   };
 

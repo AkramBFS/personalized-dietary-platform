@@ -48,15 +48,15 @@ export async function verifyTurnstileToken(
     if (tokenHostname && !allowedHostnames.includes(tokenHostname)) {
       return {
         success: false,
-        error: `Turnstile hostname '${tokenHostname}' is not allowed.`,
+        error: "Security verification failed. Please refresh the page and try again.",
       };
     }
 
     return { success: true };
-  } catch (err) {
+  } catch {
     return {
       success: false,
-      error: `Turnstile service error: ${String(err)}`,
+      error: "Verification service is temporarily unavailable. Please try again.",
     };
   }
 }

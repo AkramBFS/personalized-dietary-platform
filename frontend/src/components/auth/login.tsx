@@ -11,6 +11,7 @@ import {
   sanitizeNextPath,
   setSessionUser,
 } from "@/lib/auth";
+import { getUserFacingErrorMessage } from "@/lib/errorMessages";
 import { Eye, EyeOff, Home } from "lucide-react";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import Link from "next/link";
@@ -157,15 +158,19 @@ export default function LoginPage() {
       } else if (response?.status === 401) {
         setErrors({ email: "Invalid credentials" });
       } else if (response?.status === 429) {
-        const lockoutMsg =
-          response?.data?.message ||
-          "Too many failed login attempts. Account temporarily locked. Please try again later.";
-        setErrors({ email: String(lockoutMsg) });
-        toast.error(String(lockoutMsg));
-      } else if (response?.data?.message) {
-        toast.error(String(response.data.message));
+        const lockoutMsg = getUserFacingErrorMessage(
+          error,
+          "Too many failed login attempts. Please try again later.",
+        );
+        setErrors({ email: lockoutMsg });
+        toast.error(lockoutMsg);
       } else {
-        toast.error("Login failed. Please check your details and try again.");
+        toast.error(
+          getUserFacingErrorMessage(
+            error,
+            "Login failed. Please check your details and try again.",
+          ),
+        );
       }
     } finally {
       setIsLoading(false);

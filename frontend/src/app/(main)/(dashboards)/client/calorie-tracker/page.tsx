@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { isAxiosError } from "axios";
-import { resolveApiUrl } from "@/lib/api";
+import { getUserFacingErrorMessage, resolveApiUrl } from "@/lib/api";
 import {
   AIPrediction,
   CalorieLog,
@@ -56,12 +55,7 @@ function predictionMass(prediction: AIPrediction): number {
 }
 
 function errorMessage(error: unknown, fallback: string): string {
-  if (!isAxiosError(error)) return fallback;
-  const data = error.response?.data;
-  if (typeof data === "object" && data !== null && "message" in data) {
-    return String(data.message);
-  }
-  return fallback;
+  return getUserFacingErrorMessage(error, fallback);
 }
 
 function mealSummary(logs: CalorieLog[], mealType: MealType): CalorieLog[] {

@@ -6,7 +6,8 @@ import { motion, AnimatePresence, Variants } from "framer-motion";
 import dynamic from "next/dynamic";
 import { stepSchemas } from "@/lib/constants";
 import ProgressBar from "../ui/ProgressBar";
-import api from "@/lib/api";
+import api, { getUserFacingErrorMessage } from "@/lib/api";
+import { buildLoginRedirectUrl } from "@/lib/auth";
 import { useRouter } from "next/navigation";
 import { Home } from "lucide-react";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
@@ -277,19 +278,19 @@ export default function RegistrationFlow() {
         });
 
         toast.success("Registration complete. Please sign in.");
-        router.push("/login");
+        const rawNext =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("next")
+            : null;
+        router.push(buildLoginRedirectUrl(rawNext || ""));
       } catch (err: unknown) {
         console.error("Registration failed", err);
-        const responseMessage =
-          err && typeof err === "object" && "response" in err
-            ? (err as { response?: { data?: { message?: string } } }).response
-                ?.data?.message
-            : undefined;
-        const errorMsg =
-          responseMessage ||
-          (err instanceof Error ? err.message : undefined) ||
-          "Error submitting form";
-        toast.error(errorMsg);
+        toast.error(
+          getUserFacingErrorMessage(
+            err,
+            "Unable to complete registration. Please check your details and try again.",
+          ),
+        );
       } finally {
         setIsAnimating(false);
       }

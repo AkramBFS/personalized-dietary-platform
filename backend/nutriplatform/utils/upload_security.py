@@ -402,9 +402,9 @@ def validate_and_normalize_meal_image(uploaded_file) -> Tuple[ContentFile, Dict[
 
     except ValidationError:
         raise
-    except Image.DecompressionBombError as e:
-        raise ValidationError({"file": f"Image rejected: potential decompression bomb ({e})."})
+    except Image.DecompressionBombError:
+        raise ValidationError({"file": "Image rejected: dimensions exceed the maximum allowed pixel limit."})
     except UnidentifiedImageError:
         raise ValidationError({"file": "Uploaded file is not a valid image."})
-    except Exception as e:
-        raise ValidationError({"file": f"Failed to process image: {str(e)}"})
+    except Exception:
+        raise ValidationError({"file": "Failed to process image. Please upload a valid JPEG, PNG, or WebP file."})

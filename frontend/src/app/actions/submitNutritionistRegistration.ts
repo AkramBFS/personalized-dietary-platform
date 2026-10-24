@@ -2,6 +2,7 @@
 
 import { nutritionistRegistrationSchema } from "@/lib/constants";
 import { API_BASE_URL } from "@/lib/api";
+import { getUserFacingErrorMessage } from "@/lib/errorMessages";
 
 type NutritionistPayload = {
   username: string;
@@ -18,30 +19,11 @@ type NutritionistPayload = {
   profile_photo?: File;
 };
 
-
-const normalizeErrorMessage = (errorBody: unknown): string => {
-  if (!errorBody || typeof errorBody !== "object") {
-    return "Unable to register at the moment. Please try again.";
-  }
-
-  const values = Object.values(errorBody as Record<string, unknown>);
-  for (const value of values) {
-    if (Array.isArray(value) && typeof value[0] === "string") {
-      return value[0];
-    }
-    if (typeof value === "string") {
-      return value;
-    }
-  }
-
-  return "Unable to register at the moment. Please try again.";
-};
-
 export async function submitNutritionistRegistration(rawData: NutritionistPayload) {
   const parsed = nutritionistRegistrationSchema.safeParse(rawData);
 
   if (!parsed.success) {
-    throw new Error("Validation failed. Please check your form details.");
+    throw new Error("Please check your registration details and try again.");
   }
 
   const body = new FormData();
@@ -67,10 +49,20 @@ export async function submitNutritionistRegistration(rawData: NutritionistPayloa
     body.append("profile_photo", parsed.data.profile_photo);
   }
 
-  const response = await fetch(`${API_BASE_URL}auth/register/nutritionist/`, {
-    method: "POST",
-    body,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}auth/register/nutritionist/`, {
+      method: "POST",
+      body,
+    });
+  } catch (err) {
+    throw new Error(
+      getUserFacingErrorMessage(
+        err,
+        "Unable to register at the moment. Please try again."
+      )
+    );
+  }
 
   if (!response.ok) {
     let errorBody: unknown = null;
@@ -79,7 +71,12 @@ export async function submitNutritionistRegistration(rawData: NutritionistPayloa
     } catch {
       errorBody = null;
     }
-    throw new Error(normalizeErrorMessage(errorBody));
+    throw new Error(
+      getUserFacingErrorMessage(
+        { response: { status: response.status, data: errorBody } },
+        "Unable to register at the moment. Please try again."
+      )
+    );
   }
 
   return response.json();

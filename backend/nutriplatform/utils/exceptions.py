@@ -1,3 +1,4 @@
+import math
 from rest_framework.views import exception_handler
 from rest_framework.response import Response
 from rest_framework import status
@@ -8,7 +9,7 @@ def custom_exception_handler(exc, context):
     if isinstance(exc, Ratelimited):
         return Response({
             "status": "error",
-            "message": "Too many requests. Please slow down.",
+            "message": "Too many attempts, please try again shortly.",
             "code": "RATE_LIMITED"
         }, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
@@ -35,21 +36,39 @@ def custom_exception_handler(exc, context):
         else:
             error_data['message'] = str(data)
 
+        raw_msg = str(error_data.get('message', '')).strip()
+
         if response.status_code == 401:
-            error_data.setdefault('message', 'Authentication credentials were not provided.')
-            error_data.setdefault('code',    'UNAUTHORIZED')
+            if (
+                not raw_msg
+                or 'given token not valid' in raw_msg.lower()
+                or 'authentication credentials were not provided' in raw_msg.lower()
+                or 'token is invalid or expired' in raw_msg.lower()
+            ):
+                error_data['message'] = 'Please log in to continue.'
+            error_data.setdefault('code', 'UNAUTHORIZED')
         elif response.status_code == 403:
             error_data.setdefault('message', 'You do not have permission to perform this action.')
             error_data.setdefault('code',    'PERMISSION_DENIED')
         elif response.status_code == 404:
-            error_data.setdefault('message', 'Not found.')
-            error_data.setdefault('code',    'NOT_FOUND')
+            if not raw_msg or raw_msg.lower() in ('not found.', 'invalid page.'):
+                error_data['message'] = 'The requested item could not be found.'
+            error_data.setdefault('code', 'NOT_FOUND')
         elif response.status_code == 405:
             error_data.setdefault('message', 'Method not allowed.')
             error_data.setdefault('code',    'METHOD_NOT_ALLOWED')
         elif response.status_code == 429:
-            error_data.setdefault('message', 'Too many requests. Please slow down.')
-            error_data.setdefault('code',    'RATE_LIMITED')
+            wait = getattr(exc, 'wait', None)
+            if wait is not None:
+                try:
+                    wait_sec = max(1, int(math.ceil(float(wait))))
+                    error_data['retry_after'] = wait_sec
+                    error_data['message'] = f'Too many attempts, try again in {wait_sec} seconds.'
+                except (TypeError, ValueError):
+                    error_data['message'] = 'Too many attempts, please try again shortly.'
+            else:
+                error_data['message'] = 'Too many attempts, please try again shortly.'
+            error_data.setdefault('code', 'RATE_LIMITED')
 
         response.data = error_data
 

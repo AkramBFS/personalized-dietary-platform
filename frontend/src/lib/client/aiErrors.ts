@@ -31,8 +31,14 @@ export function getAiErrorMessage(code?: string | null, fallbackMessage?: string
   if (code && AI_ERROR_MESSAGES[code]) {
     return AI_ERROR_MESSAGES[code];
   }
-  if (fallbackMessage && fallbackMessage.trim()) {
-    return fallbackMessage;
+  if (
+    fallbackMessage &&
+    fallbackMessage.trim() &&
+    !/request failed|network error|timeout of \d+|<!doctype|<html|traceback|errordetail|no refresh token|given token not valid/i.test(
+      fallbackMessage
+    )
+  ) {
+    return fallbackMessage.trim();
   }
   return AI_ERROR_MESSAGES.DEFAULT;
 }

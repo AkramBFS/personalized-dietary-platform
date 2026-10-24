@@ -179,9 +179,10 @@ class ManualCalorieLogView(APIView):
         try:
             nutrition = get_nutrition_data(ingredients)
         except Exception as e:
+            logger.error("Nutrition lookup failed in ManualCalorieLogView: %s", e)
             return Response({
                 "status":  "error",
-                "message": str(e),
+                "message": "Nutrition service is temporarily unavailable. Please try again later.",
                 "code":    "NUTRITION_API_UNAVAILABLE"
             }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
@@ -1187,7 +1188,8 @@ class AICalorieConfirmView(APIView):
         except ValueError as ve:
             return Response({"status": "error", "message": str(ve), "code": "INVALID_INGREDIENTS"}, status=400)
         except Exception as e:
-            return Response({"status": "error", "message": f"Could not calculate nutrition: {str(e)}", "code": "NUTRITION_API_ERROR"}, status=503)
+            logger.error("Nutrition calculation failed in AICalorieConfirmView: %s", e)
+            return Response({"status": "error", "message": "Unable to calculate nutrition data right now. Please try again.", "code": "NUTRITION_API_ERROR"}, status=503)
 
         with transaction.atomic():
             log.user_final_log = user_final_log
@@ -1245,7 +1247,8 @@ class AICalorieOverlayView(APIView):
                 content = f.read()
             return HttpResponse(content, content_type="image/jpeg")
         except Exception as e:
-            return Response({"status": "error", "message": f"Could not read segmented image: {e}"}, status=500)
+            logger.error("Failed reading segmented overlay image: %s", e)
+            return Response({"status": "error", "message": "Could not load segmented image.", "code": "IMAGE_READ_ERROR"}, status=500)
 
 
 class AIQueueHealthView(APIView):

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { getUserFacingErrorMessage } from "@/lib/errorMessages";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/badge";
@@ -69,9 +70,7 @@ export default function AdminModerationPage() {
       toast.success("Post approved successfully.");
     } catch (error: any) {
       console.error("Failed to approve post", error);
-      const message =
-        error.response?.data?.message || "Failed to approve post.";
-      toast.error(message);
+      toast.error(getUserFacingErrorMessage(error, "Failed to approve post."));
     } finally {
       setSubmitting(false);
     }
@@ -89,8 +88,7 @@ export default function AdminModerationPage() {
       toast.success("Post rejected.");
     } catch (error: any) {
       console.error("Failed to reject post", error);
-      const message = error.response?.data?.message || "Failed to reject post.";
-      toast.error(message);
+      toast.error(getUserFacingErrorMessage(error, "Failed to reject post."));
     } finally {
       setSubmitting(false);
     }
@@ -106,8 +104,7 @@ export default function AdminModerationPage() {
       toast.success("Post deleted successfully.");
     } catch (error: any) {
       console.error("Failed to delete post", error);
-      const message = error.response?.data?.message || "Failed to delete post.";
-      toast.error(message);
+      toast.error(getUserFacingErrorMessage(error, "Failed to delete post."));
     } finally {
       setSubmitting(false);
     }
