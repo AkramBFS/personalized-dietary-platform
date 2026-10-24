@@ -64,7 +64,9 @@ def call_ai_service(
     Invokes the FastAPI AI segmentation service with authentication and timeout guards.
     """
     ai_url = getattr(settings, 'AI_SERVICE_URL', 'http://127.0.0.1:8001')
-    secret = getattr(settings, 'AI_SERVICE_SECRET_KEY', None)
+    secret_multi = getattr(settings, 'AI_SERVICE_SECRET_KEYS', '') or ''
+    secret_list = [k.strip() for k in str(secret_multi).split(',') if k.strip()]
+    secret = secret_list[0] if secret_list else getattr(settings, 'AI_SERVICE_SECRET_KEY', None)
     if not secret:
         raise RuntimeError("AI_SERVICE_SECRET_KEY is not configured on backend. Refusing unauthenticated AI call.")
 

@@ -7,28 +7,36 @@ from cryptography.fernet import Fernet, MultiFernet, InvalidToken
 
 def get_multi_fernet():
     """
-    Constructs a MultiFernet instance from settings.ENCRYPTION_PRIMARY_KEY
-    and optional settings.ENCRYPTION_FALLBACK_KEYS.
+    Constructs a MultiFernet instance from settings.FIELD_ENCRYPTION_KEYS
+    (or settings.ENCRYPTION_PRIMARY_KEY and optional settings.ENCRYPTION_FALLBACK_KEYS).
     In testing/development, falls back to a Fernet key deterministically derived
-    from settings.SECRET_KEY if ENCRYPTION_PRIMARY_KEY is omitted.
+    from settings.SECRET_KEY if no explicit key is configured.
     """
+    field_keys = getattr(settings, 'FIELD_ENCRYPTION_KEYS', None) or []
+    if isinstance(field_keys, str):
+        field_keys = [k.strip() for k in field_keys.split(',') if k.strip()]
+
     primary_key = getattr(settings, 'ENCRYPTION_PRIMARY_KEY', '').strip()
     fallback_keys_str = getattr(settings, 'ENCRYPTION_FALLBACK_KEYS', '').strip()
 
-    fernets = []
-
-    if primary_key:
-        fernets.append(Fernet(primary_key.encode('utf-8')))
-    else:
-        # Fallback key derived from SECRET_KEY for dev / unit test environments
-        derived = base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode('utf-8')).digest())
-        fernets.append(Fernet(derived))
-
+    raw_keys = []
+    for k in field_keys:
+        k_clean = str(k).strip()
+        if k_clean and k_clean not in raw_keys:
+            raw_keys.append(k_clean)
+    if primary_key and primary_key not in raw_keys:
+        raw_keys.append(primary_key)
     if fallback_keys_str:
         for k in fallback_keys_str.split(','):
             k_clean = k.strip()
-            if k_clean:
-                fernets.append(Fernet(k_clean.encode('utf-8')))
+            if k_clean and k_clean not in raw_keys:
+                raw_keys.append(k_clean)
+
+    fernets = [Fernet(k.encode('utf-8')) for k in raw_keys]
+    if not fernets:
+        # Fallback key derived from SECRET_KEY for dev / unit test environments
+        derived = base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode('utf-8')).digest())
+        fernets.append(Fernet(derived))
 
     return MultiFernet(fernets)
 
