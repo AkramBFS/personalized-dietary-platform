@@ -8,6 +8,7 @@ import {
   setSessionUser,
   getSessionUser,
   hasAccessToken,
+  sanitizeNextPath,
 } from "./auth";
 
 describe("auth utility", () => {
@@ -91,5 +92,42 @@ describe("auth utility", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(getCookie("access_token")).toBeNull();
     expect(getCookie("refresh_token")).toBeNull();
+  });
+
+  describe("sanitizeNextPath open-redirect protection", () => {
+    it("allows valid same-origin relative paths with query strings", () => {
+      expect(sanitizeNextPath("/marketplace/7-clinical-keto", "/client")).toBe(
+        "/marketplace/7-clinical-keto"
+      );
+      expect(sanitizeNextPath("/marketplace/plan?id=7&tab=menu", "/client")).toBe(
+        "/marketplace/plan?id=7&tab=menu"
+      );
+    });
+
+    it("rejects protocol-relative, external URLs, javascript:, backslash, and encoded open redirects", () => {
+      const maliciousInputs = [
+        "//evil.com",
+        "///evil.com",
+        "https://evil.com",
+        "http://evil.com/marketplace",
+        "javascript:alert(1)",
+        "JAVASCRIPT:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "/\\evil.com",
+        "/%2f/evil.com",
+        "/%2fevil.com",
+        "%2F%2Fevil.com",
+        "/%5cevil.com",
+        "/%252f/evil.com",
+        "   //evil.com",
+        "",
+        null,
+        undefined,
+      ];
+
+      for (const bad of maliciousInputs) {
+        expect(sanitizeNextPath(bad, "/client")).toBe("/client");
+      }
+    });
   });
 });

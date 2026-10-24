@@ -125,3 +125,98 @@ export async function clearAuthSession(callServerLogout: boolean = true) {
   }
 }
 
+
+function isSafeRelativeCandidate(value: string): boolean {
+  if (!value.startsWith("/")) return false;
+  if (value.startsWith("//") || value.startsWith("/\\")) return false;
+  if (value.includes("\\")) return false;
+  if (/[\x00-\x1f\x7f]/.test(value)) return false;
+
+  try {
+    const parsed = new URL(value, "http://localhost");
+    if (parsed.origin !== "http://localhost") return false;
+    if (!parsed.pathname.startsWith("/") || parsed.pathname.startsWith("//")) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Validates a `next` redirect parameter as a strict same-origin relative path.
+ * Rejects protocol-relative URLs (//evil.com), external URLs (https://evil.com),
+ * schemes (javascript:, data:), backslashes (/\evil.com), and percent-encoded bypasses.
+ */
+export function sanitizeNextPath(
+  nextParam: string | null | undefined,
+  fallback: string = "/"
+): string {
+  if (!nextParam || typeof nextParam !== "string") {
+    return fallback;
+  }
+
+  const trimmed = nextParam.trim();
+  if (!trimmed || !isSafeRelativeCandidate(trimmed)) {
+    return fallback;
+  }
+
+  let current = trimmed;
+  for (let i = 0; i < 3; i += 1) {
+    try {
+      const decoded = decodeURIComponent(current);
+      if (!isSafeRelativeCandidate(decoded)) {
+        return fallback;
+      }
+      if (decoded === current) {
+        break;
+      }
+      current = decoded;
+    } catch {
+      return fallback;
+    }
+  }
+
+  return trimmed;
+}
+
+export function buildLoginRedirectUrl(currentPathWithSearch?: string): string {
+  const raw =
+    currentPathWithSearch ??
+    (typeof window !== "undefined"
+      ? `${window.location.pathname}${window.location.search}`
+      : "");
+  const safe = sanitizeNextPath(raw, "");
+  if (!safe || safe === "/" || safe.startsWith("/login")) {
+    return "/login";
+  }
+  return `/login?next=${encodeURIComponent(safe)}`;
+}
+
+export function isAuthRequiredError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const errObj = error as {
+    status?: number;
+    code?: string;
+    message?: string;
+    response?: {
+      status?: number;
+      data?: { code?: string; error_code?: string; message?: string };
+    };
+  };
+  const status = errObj.response?.status ?? errObj.status;
+  const code =
+    errObj.response?.data?.code ??
+    errObj.response?.data?.error_code ??
+    errObj.code;
+  if (status === 401 || code === "AUTH_REQUIRED" || code === "UNAUTHORIZED") {
+    return true;
+  }
+  const msg = errObj.response?.data?.message ?? errObj.message ?? "";
+  if (/no refresh token available/i.test(String(msg))) {
+    return true;
+  }
+  return false;
+}

@@ -1,5 +1,5 @@
 import axios from "axios";
-import { withAuthHeader } from "./auth";
+import { buildLoginRedirectUrl, isAuthRequiredError, withAuthHeader } from "./auth";
 import { isPublicPageRoute } from "@/proxy";
 
 const isBrowser = typeof window !== "undefined";
@@ -97,15 +97,32 @@ api.interceptors.response.use(
 
         // Retry original request with same-origin credentials
         return api(originalRequest);
-      } catch (refreshError) {
+      } catch {
         // If refresh fails on a protected route, redirect to login
         if (
           typeof window !== "undefined" &&
           !isPublicPageRoute(window.location.pathname)
         ) {
-          window.location.href = "/login";
+          window.location.href = buildLoginRedirectUrl(
+            `${window.location.pathname}${window.location.search}`,
+          );
         }
-        return Promise.reject(refreshError);
+        const authError = Object.assign(
+          new Error("Please log in to continue."),
+          {
+            status: 401,
+            code: "AUTH_REQUIRED",
+            response: {
+              status: 401,
+              data: {
+                status: "error",
+                code: "AUTH_REQUIRED",
+                message: "Please log in to continue.",
+              },
+            },
+          },
+        );
+        return Promise.reject(authError);
       }
     }
 
@@ -331,6 +348,15 @@ export function extractCheckoutErrorMessage(
       return PAYMENTS_UNAVAILABLE_MESSAGE;
     }
 
+    if (
+      status === 401 ||
+      errorCode === "AUTH_REQUIRED" ||
+      errorCode === "UNAUTHORIZED" ||
+      isAuthRequiredError(error)
+    ) {
+      return "Please log in to continue.";
+    }
+
     const serverMessage =
       data?.message ??
       data?.detail ??
@@ -341,6 +367,9 @@ export function extractCheckoutErrorMessage(
       if (/payments.*unavailable/i.test(serverMessage)) {
         return PAYMENTS_UNAVAILABLE_MESSAGE;
       }
+      if (/no refresh token available/i.test(serverMessage)) {
+        return "Please log in to continue.";
+      }
       return serverMessage.trim();
     }
   }
@@ -348,6 +377,9 @@ export function extractCheckoutErrorMessage(
   if (error instanceof Error && error.message.trim().length > 0) {
     if (/payments.*unavailable/i.test(error.message)) {
       return PAYMENTS_UNAVAILABLE_MESSAGE;
+    }
+    if (/no refresh token available/i.test(error.message)) {
+      return "Please log in to continue.";
     }
     if (!/^Request failed with status code \d+$/i.test(error.message.trim())) {
       return error.message.trim();
@@ -381,12 +413,20 @@ export const createCheckoutSession = async (
     };
     if (error && typeof error === "object") {
       const maybeAxios = error as {
+        status?: number;
+        code?: string;
         response?: { status?: number; data?: { code?: string } };
       };
-      normalizedError.status = maybeAxios.response?.status;
+      const status = maybeAxios.response?.status ?? maybeAxios.status;
+      normalizedError.status = status;
       normalizedError.code =
         maybeAxios.response?.data?.code ??
-        (maybeAxios.response?.status === 503 ? "PAYMENTS_UNAVAILABLE" : undefined);
+        maybeAxios.code ??
+        (status === 503
+          ? "PAYMENTS_UNAVAILABLE"
+          : status === 401 || isAuthRequiredError(error)
+            ? "AUTH_REQUIRED"
+            : undefined);
     }
     throw normalizedError;
   }
