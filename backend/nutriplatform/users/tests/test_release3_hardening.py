@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 from unittest.mock import patch
 from django.conf import settings
 from django.core.cache import cache, caches
@@ -484,6 +484,71 @@ class ScopedThrottlingAndFailOpenTests(TestCase):
         me_throttled = api_client.get("/api/v1/client/profile/")
         self.assertEqual(me_throttled.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
+
+@override_settings(
+    RATELIMIT_ENABLE=True,
+    CACHES={
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": "redis://127.0.0.1:6399/1",
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "IGNORE_EXCEPTIONS": True,
+                "SOCKET_CONNECT_TIMEOUT": 1,
+                "SOCKET_TIMEOUT": 1,
+            },
+        },
+        "ratelimit": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": "redis://127.0.0.1:6399/2",
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "IGNORE_EXCEPTIONS": False,
+                "SOCKET_CONNECT_TIMEOUT": 1,
+                "SOCKET_TIMEOUT": 1,
+            },
+        },
+    },
+)
+class AllThrottlesFailOpenDeadRedisTests(TestCase):
+    """Every throttle class allows the request (no exception) when Redis is really unreachable (port 6399, no mocks)."""
+
+    def test_every_throttle_class_fails_open_against_real_dead_redis_port(self):
+        from rest_framework.parsers import JSONParser
+        from rest_framework.request import Request
+
+        # Prove Redis is genuinely dead: the non-ignoring alias raises on a real socket refusal.
+        with self.assertRaises(Exception):
+            caches["ratelimit"].get("probe")
+
+        user = User.objects.create_user(
+            username="failopen_user", email="failopen_user@example.com", password="Password123!", role="client"
+        )
+        raw = APIRequestFactory().post(
+            "/api/v1/auth/login/",
+            {"email": "failopen_user@example.com", "password": "Password123!"},
+            format="json",
+            REMOTE_ADDR="203.0.113.77",
+        )
+        req = Request(raw, parsers=[JSONParser()])
+        req.user = user
+
+        classes = (
+            DefaultAnonRateThrottle,
+            DefaultUserRateThrottle,
+            MediaServingRateThrottle,
+            AIStatusPollingThrottle,
+            PaymentCheckoutRateThrottle,
+            RegistrationRateThrottle,
+            LoginCompositeThrottle,
+            LoginIPThrottle,
+        )
+        for cls in classes:
+            with self.subTest(throttle=cls.__name__):
+                self.assertTrue(cls().allow_request(req, None))
+        # Repeated calls still never throttle or raise while the store is down
+        for _ in range(30):
+            self.assertTrue(DefaultUserRateThrottle().allow_request(req, None))
 
 class BootChecksTests(TestCase):
     """Item 4 & Review 4: One distinct test per boot check (E001-E005, W001, E006, break-glass, restricted role)."""

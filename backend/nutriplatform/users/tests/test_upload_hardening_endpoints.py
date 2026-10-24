@@ -192,6 +192,24 @@ class RegistrationUploadTests(_TempMediaMixin, TestCase):
         self.assertRegex(client.profile_photo_url, rf'^profiles/clients/{UUID_RE}\.png$')
         self.assertNotIn(b'<script', self.stored_bytes(client.profile_photo_url))
 
+    def test_client_registration_endpoint_rejects_non_image_files_in_avatar_field(self):
+        # HTTP/multipart level: profile_photo is a FileField, so the sanitizer is the only gate.
+        payloads = {
+            'html.png': (b'<html><script>alert(1)</script></html>', 'image/png'),
+            'text.jpg': (b'just some text, not an image', 'image/jpeg'),
+            'doc.pdf': (b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF', 'application/pdf'),
+            'prog.exe': (b'MZ\x90\x00\x03\x00\x00\x00', 'application/octet-stream'),
+            'empty.png': (b'', 'image/png'),
+        }
+        for i, (name, (body, ctype)) in enumerate(payloads.items()):
+            with self.subTest(file=name):
+                data = self._client_data(username=f'bad_avatar_{i}', email=f'bad_avatar_{i}@test.com')
+                data['profile_photo'] = SimpleUploadedFile(name, body, content_type=ctype)
+                resp = self.client.post('/api/v1/auth/register/client/', data=data, format='multipart')
+                self.assertEqual(resp.status_code, 400, getattr(resp, 'data', None))
+                self.assertIn('profile_photo', str(resp.data))
+                self.assertFalse(User.objects.filter(username=f'bad_avatar_{i}').exists())
+                self.assertEqual(os.listdir(self._tmp), [])
     def test_client_registration_photo_exif_gps_stripped(self):
         photo = SimpleUploadedFile('a.jpg', _jpeg_with_exif(), content_type='image/jpeg')
         _, client = self._save(RegisterClientSerializer, self._client_data(profile_photo=photo))

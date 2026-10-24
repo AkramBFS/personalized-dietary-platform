@@ -203,6 +203,19 @@ Executed in `backend/nutriplatform/entrypoint.sh` prior to launching `gunicorn` 
 - `Caddyfile` sets `header_up X-Forwarded-For {remote_host}` (overwrites any client value), strips `CF-Connecting-IP`, caps bodies at 10 MB, and serves `CADDY_SITE_ADDRESS` (`:80` = plain-HTTP VM demo, a domain = automatic TLS). `VM_HOST` is appended to `ALLOWED_HOSTS`.
 - **Docker Compose is authored and config-validated (`docker compose config -q`), not built or run.** The Docker daemon is unavailable on the development machine; see `docs/compose-smoke-test.md`.
 
+- **Proxy-hop defaults:** local dev (`.env.example` / `.env.docker.example` templates, no proxy) uses `NUM_PROXIES=0` and `TRUSTED_PROXY_HOPS=0`, so client `X-Forwarded-For` is ignored. `docker-compose.yml` **hard-sets both to 1** (not read from `.env`) because they are only correct with the Caddy ingress in front. Never set 1 without such a proxy.
+
 ### 6.5 Release Gate
 > [!CAUTION]
 > Do not deploy payments, uploads or hardening until the live Stripe run passes and `AI_ASYNC_PIPELINE` ships with the frontend.
+
+### 6.6 Rotation Priorities (history exposure)
+**Rotate now** (full values are in pushed git history):
+
+1. Local PostgreSQL password (`DB_PASSWORD`, printed in `docs/temp/MASTER_IMPLEMENTATON_PLAN.md:359`): `ALTER ROLE postgres PASSWORD ...`, then update `.env`.
+2. `nutriplatform_app` role password (literal in migration `0006`): `NEW_APP_DB_PASSWORD=... ./scripts/rotate_db_role_password.sh`.
+
+**Rotate only if exposed** (history holds only truncated prefixes; real values live in untracked `.env` files):
+- Groq key and CalorieNinjas key (4-6 character prefixes in history; rotate if the `.env` files, backups or shared screens were ever exposed).
+- `AI_SERVICE_SECRET_KEY` (follow the zero-downtime `AI_SERVICE_SECRET_KEYS` runbook in 6.3).
+- `ENCRYPTION_PRIMARY_KEY`: **rotating it is not enough on its own.** Existing ciphertext stays under the old key until you run `python manage.py encrypt_legacy_sensitive_data` to re-encrypt every row, and the old key must stay in `FIELD_ENCRYPTION_KEYS` / `ENCRYPTION_FALLBACK_KEYS` until that finishes; dropping it earlier makes those rows unreadable.
