@@ -217,6 +217,9 @@ class CheckoutCreateView(APIView):
 
         if existing_session and not existing_session.is_expired():
             session = existing_session
+            prev_attempt_count = int((session.metadata or {}).get('attempt_count', 0))
+            if prev_attempt_count > 0:
+                metadata['attempt_count'] = prev_attempt_count
             session.metadata = metadata
             session.expires_at = expires_at
             session.save(update_fields=['metadata', 'expires_at'])

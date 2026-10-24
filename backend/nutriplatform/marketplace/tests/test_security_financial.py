@@ -709,6 +709,56 @@ class SecurityFinancialTests(APITestCase):
         session.refresh_from_db()
         self.assertEqual(session.status, "pending")
 
+        # 3. Retry #1 after decline: existing_intent has last_payment_error -> attempt_count 1 -> 2
+        declined_retrieved = MagicMock()
+        declined_retrieved.id = "pi_live_bugfix_001"
+        declined_retrieved.status = "requires_payment_method"
+        declined_retrieved.amount = 3000
+        declined_retrieved.currency = "usd"
+        declined_retrieved.last_payment_error = {"message": "Your card was declined."}
+
+        mock_intent_2 = MagicMock()
+        mock_intent_2.id = "pi_live_bugfix_002"
+        mock_intent_2.client_secret = "pi_live_bugfix_002_secret_def"
+
+        with patch("stripe.PaymentIntent.retrieve", return_value=declined_retrieved), \
+             patch("stripe.PaymentIntent.create", return_value=mock_intent_2) as mock_create_2:
+            with self.settings(STRIPE_SECRET_KEY="sk_test_mock_key"):
+                r_retry_1 = self.client.post(
+                    "/api/v1/checkout/create/",
+                    {"item_type": "MEAL_PLAN", "item_id": self.plan.id},
+                    format="json",
+                )
+                self.assertEqual(r_retry_1.status_code, status.HTTP_201_CREATED)
+                _, kwargs_2 = mock_create_2.call_args
+                self.assertEqual(kwargs_2.get("idempotency_key"), f"checkout_{checkout_id}_2")
+
+        session.refresh_from_db()
+        self.assertEqual(session.metadata.get("attempt_count"), 2)
+
+        # 4. Clean retry while pi_live_bugfix_002 has no error: reuses pi_live_bugfix_002 and preserves attempt_count == 2
+        clean_retrieved = MagicMock()
+        clean_retrieved.id = "pi_live_bugfix_002"
+        clean_retrieved.status = "requires_payment_method"
+        clean_retrieved.amount = 3000
+        clean_retrieved.currency = "usd"
+        clean_retrieved.last_payment_error = None
+        clean_retrieved.client_secret = "pi_live_bugfix_002_secret_def"
+
+        with patch("stripe.PaymentIntent.retrieve", return_value=clean_retrieved), \
+             patch("stripe.PaymentIntent.create") as mock_create_noop:
+            with self.settings(STRIPE_SECRET_KEY="sk_test_mock_key"):
+                r_retry_clean = self.client.post(
+                    "/api/v1/checkout/create/",
+                    {"item_type": "MEAL_PLAN", "item_id": self.plan.id},
+                    format="json",
+                )
+                self.assertEqual(r_retry_clean.status_code, status.HTTP_201_CREATED)
+                mock_create_noop.assert_not_called()
+
+        session.refresh_from_db()
+        self.assertEqual(session.metadata.get("attempt_count"), 2)
+
 
 # ── 11. Restricted Database Role & SECURITY DEFINER Tests ─────────────────────
 
