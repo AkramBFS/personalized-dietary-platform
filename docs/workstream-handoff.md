@@ -161,7 +161,7 @@ All media requests are routed exclusively through Django's `AuthoritativeMediaSe
    - Next.js BFF routes (`frontend/src/lib/proxyHeaders.ts`) and Django (`users/throttles.py:get_client_ip`) default to `TRUSTED_PROXY_HOPS=0` and `NUM_PROXIES=0`.
    - When `<= 0`, client-supplied `X-Forwarded-For` and `CF-Connecting-IP` headers are completely ignored/stripped.
    - When `> 0`, both layers select the hop `N` positions from the right (`hops[len(hops) - N]`), and if `X-Forwarded-For` has fewer than `N` hops or is absent, they refuse to trust any client-supplied value and fall back to `undefined` / `REMOTE_ADDR`.
-   - **Critical Security Warning**: Setting `TRUSTED_PROXY_HOPS=1` or `NUM_PROXIES=1` **without** a real ingress reverse proxy (Caddy/nginx/Cloudflare) in front of Next.js that overwrites/appends `X-Forwarded-For` from the TCP peer is **spoofable** by any client. Furthermore, in `docker-compose.yml`, `backend` uses `expose: ["8000"]` (not host `ports:`) so nothing outside `backend_net` can bypass Next.js to send forged `X-Forwarded-For` headers directly to Gunicorn.
+   - `TRUSTED_PROXY_HOPS=1` / `NUM_PROXIES=1` is only safe **behind the compose `caddy` service** (see 6.4), which overwrites `X-Forwarded-For` from the TCP peer. Without such a proxy, any client can spoof it. In `docker-compose.yml`, `backend` (`expose: ["8000"]`) and `frontend` (`expose: ["3000"]`) publish no host ports; only `caddy` does.
 3. **HSTS & CSP Notes**:
    - Both Django (`SECURE_HSTS_SECONDS`) and Next.js (`frontend/next.config.ts`) use a conservative `max-age=300` without `preload` or `includeSubDomains`.
    - The Content-Security-Policy in `frontend/next.config.ts` retains `'unsafe-eval' 'unsafe-inline'` in `script-src` for Release 3 and is **unverified in a real browser with live Stripe Elements** without those directives.
@@ -177,8 +177,9 @@ Executed in `backend/nutriplatform/entrypoint.sh` prior to launching `gunicorn` 
 
 ### 6.3 Secret Rotation Checklist & Zero-Downtime Runbook
 1. **Restricted Database Role (`nutriplatform_app`) Password Rotation**:
+   - The bootstrap password literal in `client/migrations/0006_force_row_level_security.py` is **in git history**. Rotation is **required before any shared deployment**.
    - Do **not** edit applied migration `client/migrations/0006_force_row_level_security.py`.
-   - Rotate via `scripts/rotate_db_role_password.sql`:
+   - Rotate via `scripts/rotate_db_role_password.sh` / `.sql`. The password is read from the `NEW_APP_DB_PASSWORD` env var (or stdin) and loaded in psql with `\getenv`; it is never passed on the psql command line:
      ```bash
      NEW_APP_DB_PASSWORD="<strong-random-password>" ./scripts/rotate_db_role_password.sh
      ```
@@ -186,7 +187,7 @@ Executed in `backend/nutriplatform/entrypoint.sh` prior to launching `gunicorn` 
 2. **Field Encryption Keys (`MultiFernet` Zero-Downtime Rotation)**:
    - Generate a new Fernet key: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
    - Set `FIELD_ENCRYPTION_KEYS=<new_fernet_key>,<old_fernet_key>` (or `ENCRYPTION_PRIMARY_KEY=<new_fernet_key>` and `ENCRYPTION_FALLBACK_KEYS=<old_fernet_key>`) in `.env` and restart `backend` and `worker`. `MultiFernet` encrypts all new writes with `<new_fernet_key>` while transparently decrypting existing rows encrypted with `<old_fernet_key>`.
-   - Re-encrypt existing rows and retire `<old_fernet_key>` from `FIELD_ENCRYPTION_KEYS`.
+   - Re-encrypt existing rows with `python manage.py encrypt_legacy_sensitive_data` (`client/management/commands/encrypt_legacy_sensitive_data.py`), then retire `<old_fernet_key>` from `FIELD_ENCRYPTION_KEYS`.
 3. **Internal AI Service Shared Secret (`AI_SERVICE_SECRET_KEYS`)**:
    - Generate a new 32-byte hex secret: `python -c "import secrets; print(secrets.token_hex(32))"`.
    - Step 1: Set `AI_SERVICE_SECRET_KEYS=<new_secret>,<old_secret>` on `ai-service` first and restart `ai-service` (it accepts both keys during rotation).
@@ -196,3 +197,12 @@ Executed in `backend/nutriplatform/entrypoint.sh` prior to launching `gunicorn` 
    - Rotating `SECRET_KEY` invalidates active JWTs; run `python manage.py flushexpiredtokens` after rotation.
    - Rotate `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `GROQ_API_KEY`, and `CALORIE_NINJAS_KEY` in the provider dashboards, update `.env`, and restart `backend` and `worker`.
 
+
+### 6.4 Ingress (Caddy) & Compose Status
+- Topology: `caddy` (only service publishing host ports 80/443) -> `frontend:3000` (expose only, `TRUSTED_PROXY_HOPS=1`) -> `backend:8000` (expose only, `NUM_PROXIES=1`) -> `worker` / `ai-service:8001` on `internal_ai_net`.
+- `Caddyfile` sets `header_up X-Forwarded-For {remote_host}` (overwrites any client value), strips `CF-Connecting-IP`, caps bodies at 10 MB, and serves `CADDY_SITE_ADDRESS` (`:80` = plain-HTTP VM demo, a domain = automatic TLS). `VM_HOST` is appended to `ALLOWED_HOSTS`.
+- **Docker Compose is authored and config-validated (`docker compose config -q`), not built or run.** The Docker daemon is unavailable on the development machine; see `docs/compose-smoke-test.md`.
+
+### 6.5 Release Gate
+> [!CAUTION]
+> Do not deploy payments, uploads or hardening until the live Stripe run passes and `AI_ASYNC_PIPELINE` ships with the frontend.

@@ -112,11 +112,30 @@ class Command(BaseCommand):
             kept_subs_verified = 0
             revoked_subs = 0
 
-            for sub in PremiumSubscription.objects.select_related('client__user').all():
+            for sub in PremiumSubscription.objects.all():
                 total_subs += 1
                 txn = sub.transaction_number or ""
 
                 if sub.id in approved_sub_ids:
+                    kept_subs_admin += 1
+                    continue
+
+                if not sub.client_id:
+                    revoked_subs += 1
+                    if not dry_run:
+                        sub.status = 'cancelled'
+                        sub.save(update_fields=['status'])
+                    continue
+
+                # Explicit marker from seed_demo_accounts --premium (CheckoutSession metadata.demo_seeded=True)
+                is_demo_seeded = CheckoutSession.objects.filter(
+                    user=sub.client.user,
+                    item_type='SUBSCRIPTION',
+                    status='confirmed',
+                    metadata__demo_seeded=True,
+                    metadata__transaction_number=txn,
+                ).exists()
+                if is_demo_seeded:
                     kept_subs_admin += 1
                     continue
 

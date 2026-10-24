@@ -138,7 +138,10 @@ class Command(BaseCommand):
                     "metadata": {"demo_seeded": True, "transaction_number": txn_num},
                 }
             )
-            self.stdout.write(f"Provisioned active PremiumSubscription (ID {sub.id}, expires {end_date.date()}).")
+            self.stdout.write(
+                f"Provisioned active PremiumSubscription (ID {sub.id}, expires {end_date.date()}). "
+                f"Exempt flag: --approved-sub-ids={sub.id}"
+            )
         else:
             self.stdout.write("Created standard (non-premium) demo accounts.")
 

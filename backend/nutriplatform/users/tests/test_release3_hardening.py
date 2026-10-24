@@ -1,4 +1,4 @@
-from pathlib import Path
+﻿from pathlib import Path
 from unittest.mock import patch
 from django.conf import settings
 from django.core.cache import cache, caches
@@ -441,6 +441,49 @@ class ScopedThrottlingAndFailOpenTests(TestCase):
         )
         self.assertEqual(locked_resp.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
+    @override_settings(
+        RATELIMIT_ENABLE=True,
+        THROTTLE_RATE_USER="2/minute",
+        THROTTLE_RATE_AI_STATUS_POLL="4/minute",
+    )
+    def test_ai_status_polling_replaces_default_throttles_and_does_not_drain_user_bucket(self):
+        """
+        AICalorieStatusView and AICalorieActiveView replace DEFAULT_THROTTLE_CLASSES with
+        [AIStatusPollingThrottle] instead of adding to them. Polling at the max status-poll
+        rate (4/min) must NOT drain the general 'user' bucket (2/min).
+        """
+        import uuid
+        from datetime import timedelta
+        from django.utils import timezone
+        from client.models import Client, PremiumSubscription
+
+        client_profile = Client.objects.create(user=self.user, is_premium=True)
+        PremiumSubscription.objects.create(
+            client=client_profile,
+            status="active",
+            end_date=timezone.now() + timedelta(days=30),
+            transaction_number=uuid.uuid4().hex,
+        )
+        cache.clear()
+        api_client = APIClient()
+        api_client.force_authenticate(user=self.user)
+
+        # 4 rapid status polls succeed (exceeding THROTTLE_RATE_USER="2/minute")
+        for _ in range(4):
+            poll_resp = api_client.get("/api/v1/client/calorie-tracker/ai/active/")
+            self.assertEqual(poll_resp.status_code, status.HTTP_200_OK)
+
+        # 5th status poll hits the ai_status_poll scope limit (429)
+        poll_throttled = api_client.get("/api/v1/client/calorie-tracker/ai/active/")
+        self.assertEqual(poll_throttled.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+        # Meanwhile, the general 'user' bucket is completely untouched (0 of 2 used)
+        for _ in range(2):
+            me_resp = api_client.get("/api/v1/client/profile/")
+            self.assertEqual(me_resp.status_code, status.HTTP_200_OK)
+        me_throttled = api_client.get("/api/v1/client/profile/")
+        self.assertEqual(me_throttled.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
 
 class BootChecksTests(TestCase):
     """Item 4 & Review 4: One distinct test per boot check (E001-E005, W001, E006, break-glass, restricted role)."""
@@ -564,27 +607,127 @@ class SmallLeaksSanitizationTests(TestCase):
         new_key = Fernet.generate_key().decode("ascii")
         field = EncryptedTextField()
 
-        # Encrypt with old_key as primary
-        with override_settings(FIELD_ENCRYPTION_KEYS=[old_key], ENCRYPTION_PRIMARY_KEY="", ENCRYPTION_FALLBACK_KEYS=""):
+        # 1. Encrypt with legacy ENCRYPTION_PRIMARY_KEY only (FIELD_ENCRYPTION_KEYS empty)
+        with override_settings(FIELD_ENCRYPTION_KEYS=[], ENCRYPTION_PRIMARY_KEY=old_key, ENCRYPTION_FALLBACK_KEYS=""):
             legacy_ciphertext = field.get_prep_value("Sensitive Patient Medical History")
 
-        # Rotate: prepend new_key before old_key in FIELD_ENCRYPTION_KEYS
+        # 2. Rotate: prepend new_key before old_key in FIELD_ENCRYPTION_KEYS
         with override_settings(
             FIELD_ENCRYPTION_KEYS=[new_key, old_key],
             ENCRYPTION_PRIMARY_KEY="",
             ENCRYPTION_FALLBACK_KEYS="",
         ):
-            # Legacy ciphertext encrypted with old_key still decrypts cleanly
+            # Legacy ciphertext encrypted with ENCRYPTION_PRIMARY_KEY=old_key still decrypts cleanly
             self.assertEqual(
                 field.from_db_value(legacy_ciphertext, None, None),
                 "Sensitive Patient Medical History",
             )
-            # New writes encrypt with new_key (decryptable by new_key alone)
+            # New writes encrypt with primary (new_key)
             rotated_ciphertext = field.get_prep_value("Updated Medical Note")
 
-        with override_settings(FIELD_ENCRYPTION_KEYS=[new_key], ENCRYPTION_PRIMARY_KEY="", ENCRYPTION_FALLBACK_KEYS=""):
+        # 3. Verify new ciphertext decrypts with new_key alone AND with reversed order [old_key, new_key]
+        with override_settings(FIELD_ENCRYPTION_KEYS=[], ENCRYPTION_PRIMARY_KEY=new_key, ENCRYPTION_FALLBACK_KEYS=""):
             self.assertEqual(
                 field.from_db_value(rotated_ciphertext, None, None),
                 "Updated Medical Note",
             )
+        with override_settings(
+            FIELD_ENCRYPTION_KEYS=[old_key, new_key],
+            ENCRYPTION_PRIMARY_KEY="",
+            ENCRYPTION_FALLBACK_KEYS="",
+        ):
+            self.assertEqual(
+                field.from_db_value(rotated_ciphertext, None, None),
+                "Updated Medical Note",
+            )
+            self.assertEqual(
+                field.from_db_value(legacy_ciphertext, None, None),
+                "Sensitive Patient Medical History",
+            )
+
+    def test_real_fastapi_ai_service_accepts_current_and_rotated_old_secret_and_rejects_wrong_secret(self):
+        """
+        Item 1 (Blocker): Run the real FastAPI app (TestClient) against the real header-building
+        code (build_ai_service_headers in client/ai_processor.py) with no transport mocks:
+        - current key (first in AI_SERVICE_SECRET_KEYS) accepted
+        - rotated old key (second in AI_SERVICE_SECRET_KEYS on AI service, sent by backend) accepted
+        - wrong key rejected with HTTP 401
+        """
+        import importlib.util
+        import os
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from client.ai_processor import build_ai_service_headers
+
+        repo_root = Path(settings.BASE_DIR).parent.parent
+        app_py_path = repo_root / "ai-service" / "food_api" / "app.py"
+        spec = importlib.util.spec_from_file_location("food_api_real_app", str(app_py_path))
+        food_api_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(food_api_mod)
+        client = TestClient(food_api_mod.app)
+
+        current_key = "current_rot_secret_key_0000000001"
+        old_key = "previous_rot_secret_key_000000002"
+        wrong_key = "wrong_untrusted_secret_key_000003"
+
+        old_env_keys = os.environ.get("AI_SERVICE_SECRET_KEYS")
+        old_env_key = os.environ.get("AI_SERVICE_SECRET_KEY")
+        try:
+            # Configure FastAPI AI service with dual keys: current_key (first) + old_key (second)
+            os.environ["AI_SERVICE_SECRET_KEYS"] = f"{current_key},{old_key}"
+            os.environ["AI_SERVICE_SECRET_KEY"] = current_key
+
+            # 1. Backend configured with [current_key, old_key] -> sends first key (current_key) -> accepted (!= 401)
+            with override_settings(
+                AI_SERVICE_SECRET_KEYS=f"{current_key},{old_key}",
+                AI_SERVICE_SECRET_KEY=current_key,
+            ):
+                headers_current = build_ai_service_headers()
+                self.assertEqual(headers_current, {"X-Internal-Secret": current_key})
+                resp_current = client.post(
+                    "/segment",
+                    headers=headers_current,
+                    files={"file": ("probe.jpg", b"not-an-image", "image/jpeg")},
+                )
+                self.assertNotEqual(resp_current.status_code, 401)
+                self.assertEqual(resp_current.status_code, 400)  # passed auth, reached decode_bounded
+
+            # 2. Backend still sending rotated old_key while AI service has [current_key, old_key] -> accepted (!= 401)
+            with override_settings(
+                AI_SERVICE_SECRET_KEYS="",
+                AI_SERVICE_SECRET_KEY=old_key,
+            ):
+                headers_old = build_ai_service_headers()
+                self.assertEqual(headers_old, {"X-Internal-Secret": old_key})
+                resp_old = client.post(
+                    "/segment",
+                    headers=headers_old,
+                    files={"file": ("probe.jpg", b"not-an-image", "image/jpeg")},
+                )
+                self.assertNotEqual(resp_old.status_code, 401)
+                self.assertEqual(resp_old.status_code, 400)  # passed auth, reached decode_bounded
+
+            # 3. Backend sending wrong_key -> rejected with 401 Unauthorized
+            with override_settings(
+                AI_SERVICE_SECRET_KEYS="",
+                AI_SERVICE_SECRET_KEY=wrong_key,
+            ):
+                headers_wrong = build_ai_service_headers()
+                self.assertEqual(headers_wrong, {"X-Internal-Secret": wrong_key})
+                resp_wrong = client.post(
+                    "/segment",
+                    headers=headers_wrong,
+                    files={"file": ("probe.jpg", b"not-an-image", "image/jpeg")},
+                )
+                self.assertEqual(resp_wrong.status_code, 401)
+        finally:
+            if old_env_keys is None:
+                os.environ.pop("AI_SERVICE_SECRET_KEYS", None)
+            else:
+                os.environ["AI_SERVICE_SECRET_KEYS"] = old_env_keys
+            if old_env_key is None:
+                os.environ.pop("AI_SERVICE_SECRET_KEY", None)
+            else:
+                os.environ["AI_SERVICE_SECRET_KEY"] = old_env_key
+
 

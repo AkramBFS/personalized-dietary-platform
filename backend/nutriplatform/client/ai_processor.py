@@ -55,6 +55,20 @@ class AIServiceInvalidResponseError(AIServiceError):
 
 # ─── Low-Level AI Service Client ──────────────────────────────────────────────
 
+def build_ai_service_headers() -> Dict[str, str]:
+    """
+    Build the X-Internal-Secret header for requests to the FastAPI AI service.
+    Picks the first comma-separated key from AI_SERVICE_SECRET_KEYS when present,
+    falling back to AI_SERVICE_SECRET_KEY.
+    """
+    secret_multi = getattr(settings, 'AI_SERVICE_SECRET_KEYS', '') or ''
+    secret_list = [k.strip() for k in str(secret_multi).split(',') if k.strip()]
+    secret = secret_list[0] if secret_list else getattr(settings, 'AI_SERVICE_SECRET_KEY', None)
+    if not secret:
+        raise RuntimeError("AI_SERVICE_SECRET_KEY is not configured on backend. Refusing unauthenticated AI call.")
+    return {'X-Internal-Secret': secret}
+
+
 def call_ai_service(
     image_bytes: bytes,
     filename: str = "meal.jpg",
@@ -64,17 +78,12 @@ def call_ai_service(
     Invokes the FastAPI AI segmentation service with authentication and timeout guards.
     """
     ai_url = getattr(settings, 'AI_SERVICE_URL', 'http://127.0.0.1:8001')
-    secret_multi = getattr(settings, 'AI_SERVICE_SECRET_KEYS', '') or ''
-    secret_list = [k.strip() for k in str(secret_multi).split(',') if k.strip()]
-    secret = secret_list[0] if secret_list else getattr(settings, 'AI_SERVICE_SECRET_KEY', None)
-    if not secret:
-        raise RuntimeError("AI_SERVICE_SECRET_KEY is not configured on backend. Refusing unauthenticated AI call.")
+    headers = build_ai_service_headers()
 
     http_timeout = getattr(settings, 'AI_SERVICE_HTTP_TIMEOUT', 60)
     connect_timeout = getattr(settings, 'AI_SERVICE_CONNECT_TIMEOUT', 10)
     total_timeout = (connect_timeout, http_timeout)
 
-    headers = {'X-Internal-Secret': secret}
     files = {"file": (filename, image_bytes, content_type)}
 
     try:

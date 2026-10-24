@@ -1,5 +1,8 @@
 # Docker Compose Smoke Test & Deployment Verification Checklist
 
+> [!WARNING]
+> **Status: authored and config-validated only.** `docker-compose.yml`, `Caddyfile` and this checklist have been validated with `docker compose config -q` (exit 0 with a dummy `.env`; fails fast listing every missing required secret without one). **No image has been built and no container has been run**, because the Docker daemon is unavailable on the development machine. Every checkbox below is unexecuted until run on a host with a working Docker daemon.
+
 This document provides the step-by-step verification checklist for deploying and validating the multi-container stack on a production or staging Linux VM with Docker and Docker Compose.
 
 ---
@@ -8,6 +11,16 @@ This document provides the step-by-step verification checklist for deploying and
 - Docker Engine >= 24.0.0 and Docker Compose v2.
 - Environment variables configured in `.env` (copied from `.env.docker.example`).
 - Model weight file `best_foodinsseg.onnx` located in `ai-service/food_api/best_foodinsseg.onnx`.
+
+### Ingress Topology (Caddy):
+```
+browser --> caddy (:80 / :443, the ONLY service with host ports)
+              --> frontend:3000 (expose only; Next.js BFF, TRUSTED_PROXY_HOPS=1)
+                    --> backend:8000 (expose only; Gunicorn, NUM_PROXIES=1)
+                          --> worker / ai-service:8001 (internal_ai_net, no host ports)
+```
+- Caddy overwrites `X-Forwarded-For` with the TCP peer (`header_up X-Forwarded-For {remote_host}`), strips `CF-Connecting-IP`, and caps request bodies at 10 MB.
+- `CADDY_SITE_ADDRESS=:80` serves plain HTTP (VM-IP demo); set it to a domain for automatic TLS. Add the VM IP/domain as `VM_HOST` so it is included in `ALLOWED_HOSTS`.
 
 ### Dual-Network Architecture:
 1. `backend_net` (Standard bridge): Connects `frontend`, `backend`, `worker`, `postgres`, and `redis`. Allows outbound internet egress for external nutrition APIs and payment gateways.
@@ -46,7 +59,8 @@ docker compose up -d
 - [ ] `backend` is running under Gunicorn (2 workers x 2 threads).
 - [ ] `worker` daemon is running `python manage.py run_ai_worker`.
 - [ ] `ai-service` is running with resource limits applied (`cpus: 3`, `mem_limit: 2048M`).
-- [ ] `frontend` is serving on port 3000.
+- [ ] `frontend` publishes **no host ports** (`expose: ["3000"]`); it is reachable only through `caddy`.
+- [ ] `caddy` is the only service with published host ports (80/443).
 
 ### Step 4: Network Isolation & Port Publishing Verification
 ```bash

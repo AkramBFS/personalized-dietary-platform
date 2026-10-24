@@ -51,14 +51,16 @@ def is_uuid_filename(filename: str) -> bool:
 def _resolve_output_base(media_root: Path, explicit_dir: str | None) -> Path:
     if explicit_dir:
         return Path(explicit_dir).resolve()
+    env_dir = os.environ.get('MEDIA_AUDIT_OUTPUT_DIR', '').strip()
+    if env_dir:
+        return Path(env_dir).resolve()
     configured = getattr(settings, 'MEDIA_AUDIT_OUTPUT_DIR', None)
     if configured:
         return Path(configured).resolve()
-    # If media_root is inside the git repo (backend/nutriplatform/media), default outside the repo tree
-    for parent in media_root.parents:
-        if (parent / '.git').exists():
-            return (parent.parent / 'nutriplatform_media_audit').resolve()
-    return media_root.parent.resolve()
+    # Default outside the git repo tree: a sibling of the repo root.
+    # BASE_DIR = <repo>/backend/nutriplatform, so parents[1] = <repo>.
+    repo_root = Path(settings.BASE_DIR).resolve().parents[1]
+    return (repo_root.parent / f'{repo_root.name}_media_audit').resolve()
 
 
 class Command(BaseCommand):

@@ -71,7 +71,7 @@ class AuditAndSanitizeMediaCommandTests(TestCase):
         shutil.rmtree(self.temp_media, ignore_errors=True)
 
     def test_dry_run_reports_without_modifications(self):
-        with override_settings(MEDIA_ROOT=self.temp_media):
+        with override_settings(MEDIA_ROOT=self.temp_media, MEDIA_AUDIT_OUTPUT_DIR=str(Path(self.temp_media).parent)):
             out = io.StringIO()
             call_command('audit_and_sanitize_media', stdout=out)
             output = out.getvalue()
@@ -93,7 +93,7 @@ class AuditAndSanitizeMediaCommandTests(TestCase):
             self.assertTrue((self.media_path / 'profiles' / 'clients' / '1_my_avatar.jpg').exists())
 
     def test_apply_migrates_to_uuid_and_updates_db(self):
-        with override_settings(MEDIA_ROOT=self.temp_media):
+        with override_settings(MEDIA_ROOT=self.temp_media, MEDIA_AUDIT_OUTPUT_DIR=str(Path(self.temp_media).parent)):
             out = io.StringIO()
             call_command('audit_and_sanitize_media', '--apply', stdout=out)
             output = out.getvalue()
@@ -145,7 +145,7 @@ class AuditAndSanitizeMediaCommandTests(TestCase):
         if connection.vendor != 'postgresql':
             self.skipTest("PostgreSQL specific test for SET ROLE nutriplatform_app.")
 
-        with override_settings(MEDIA_ROOT=self.temp_media):
+        with override_settings(MEDIA_ROOT=self.temp_media, MEDIA_AUDIT_OUTPUT_DIR=str(Path(self.temp_media).parent)):
             with connection.cursor() as cursor:
                 try:
                     cursor.execute("SET ROLE nutriplatform_app;")
@@ -161,3 +161,16 @@ class AuditAndSanitizeMediaCommandTests(TestCase):
             for mf in parent_dir.glob('media_migration_mapping_*.json'):
                 mf.unlink(missing_ok=True)
 
+
+
+class AuditOutputDefaultLocationTests(TestCase):
+    def test_default_output_dir_is_outside_git_repo_tree(self):
+        from django.conf import settings as dj_settings
+        from marketplace.management.commands.audit_and_sanitize_media import _resolve_output_base
+        os.environ.pop('MEDIA_AUDIT_OUTPUT_DIR', None)
+        with override_settings(MEDIA_AUDIT_OUTPUT_DIR=None):
+            out_dir = _resolve_output_base(Path(dj_settings.MEDIA_ROOT), None)
+        repo_root = Path(dj_settings.BASE_DIR).resolve().parents[1]
+        self.assertTrue((repo_root / '.git').exists(), f'{repo_root} is not the repo root')
+        self.assertNotIn(repo_root, out_dir.parents)
+        self.assertNotEqual(out_dir, repo_root)
