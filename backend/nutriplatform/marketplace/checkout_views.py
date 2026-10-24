@@ -253,8 +253,15 @@ class CheckoutCreateView(APIView):
             }, status=status.HTTP_201_CREATED)
 
         # ── Initialize or Reuse Stripe PaymentIntent ───────────────────────────
-        stripe_key = getattr(settings, 'STRIPE_SECRET_KEY', '')
-        publishable_key = getattr(settings, 'STRIPE_PUBLISHABLE_KEY', '')
+        stripe_key = (getattr(settings, 'STRIPE_SECRET_KEY', '') or '').strip()
+        publishable_key = (getattr(settings, 'STRIPE_PUBLISHABLE_KEY', '') or '').strip()
+        if not stripe_utils.is_valid_stripe_publishable_key(publishable_key):
+            return Response({
+                "status": "error",
+                "message": "Payment processing is currently unavailable.",
+                "code": "PAYMENTS_UNAVAILABLE"
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
         client_secret = None
         payment_intent_id = session.payment_intent_id
         amount_cents = int(round(Decimal(str(session.resolved_price)) * 100))
@@ -420,6 +427,14 @@ class CheckoutDetailView(APIView):
             'SUBSCRIPTION': 'Premium Subscription',
         }
 
+        publishable_key = (getattr(settings, 'STRIPE_PUBLISHABLE_KEY', '') or '').strip()
+        if session.resolved_price > 0.0 and not stripe_utils.is_valid_stripe_publishable_key(publishable_key):
+            return Response({
+                "status": "error",
+                "message": "Payment processing is currently unavailable.",
+                "code": "PAYMENTS_UNAVAILABLE"
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
         client_secret = None
         if session.payment_intent_id:
             stripe_key = getattr(settings, 'STRIPE_SECRET_KEY', '')
@@ -438,7 +453,7 @@ class CheckoutDetailView(APIView):
             "data": {
                 "checkout_id":     str(session.checkout_id),
                 "client_secret":   client_secret,
-                "publishable_key": getattr(settings, 'STRIPE_PUBLISHABLE_KEY', ''),
+                "publishable_key": publishable_key,
                 "type":            session.item_type,
                 "type_label":      type_labels.get(session.item_type, ''),
                 "price":           session.resolved_price,
@@ -595,12 +610,14 @@ class StripeWebhookView(APIView):
     def post(self, request):
         sig_header = request.META.get('HTTP_STRIPE_SIGNATURE')
         if not sig_header:
-            return Response({"status": "error", "message": "Missing Stripe-Signature header."}, status=400)
+            logger.warning("[Webhook] Missing Stripe-Signature header.")
+            return Response({"status": "error", "code": "INVALID_SIGNATURE"}, status=400)
 
         try:
             event = stripe_utils.construct_stripe_event(request.body, sig_header)
         except ValidationError as e:
-            return Response({"status": "error", "message": str(e.detail)}, status=400)
+            logger.warning("[Webhook] Invalid Stripe webhook signature: %s", e.detail)
+            return Response({"status": "error", "code": "INVALID_SIGNATURE"}, status=400)
 
         if hasattr(event, 'to_dict'):
             event = event.to_dict()

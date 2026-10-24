@@ -295,6 +295,8 @@ TURNSTILE_SECRET_KEY = config('TURNSTILE_SECRET_KEY', default='1x000000000000000
 STRIPE_SECRET_KEY = config('STRIPE_SECRET_KEY', default='')
 STRIPE_WEBHOOK_SECRET = config('STRIPE_WEBHOOK_SECRET', default='')
 STRIPE_PUBLISHABLE_KEY = config('STRIPE_PUBLISHABLE_KEY', default='')
+if TESTING and not (STRIPE_PUBLISHABLE_KEY.strip().startswith(('pk_test_', 'pk_live_')) and '*' not in STRIPE_PUBLISHABLE_KEY and len(STRIPE_PUBLISHABLE_KEY.strip()) >= 24):
+    STRIPE_PUBLISHABLE_KEY = 'pk_test_51MockPublishableKeyForAutomatedTests000001'
 PAYMENTS_MODE = config('PAYMENTS_MODE', default='stripe')
 
 # Staged Database Runtime Role Check (Release 3 Warning -> Release 4 Error)

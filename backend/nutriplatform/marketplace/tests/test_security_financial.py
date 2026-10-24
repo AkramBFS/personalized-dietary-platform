@@ -838,6 +838,67 @@ class SecurityFinancialTests(APITestCase):
         listed_ids = [row["id"] for row in r_list.data["data"]]
         self.assertNotIn(user_plan.id, listed_ids)
 
+    def test_checkout_returns_503_when_publishable_key_unset_or_malformed(self):
+        """
+        CheckoutCreateView and CheckoutDetailView must return 503 PAYMENTS_UNAVAILABLE
+        when STRIPE_PUBLISHABLE_KEY is unset or malformed (e.g. empty string or sk_test_ prefix),
+        rather than returning an empty string or leaking a secret key.
+        """
+        self.client.force_authenticate(user=self.client_user)
+        payload = {"item_type": "MEAL_PLAN", "item_id": self.plan.id}
+
+        for bad_pk in ("", "   ", "pk_test_***********_key", "sk_test_123456789012345678901234567890"):
+            with self.settings(
+                STRIPE_SECRET_KEY="sk_test_mock_key",
+                STRIPE_PUBLISHABLE_KEY=bad_pk,
+            ):
+                resp = self.client.post("/api/v1/checkout/create/", payload, format="json")
+                self.assertEqual(resp.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+                self.assertEqual(resp.data.get("code"), "PAYMENTS_UNAVAILABLE")
+
+        session = CheckoutSession.objects.create(
+            user=self.client_user,
+            item_type="MEAL_PLAN",
+            item_id=self.plan.id,
+            resolved_price=30.00,
+            currency="usd",
+            status="pending",
+            payment_intent_id="pi_test_detail_503",
+            expires_at=timezone.now() + datetime.timedelta(minutes=30),
+        )
+        with self.settings(
+            STRIPE_SECRET_KEY="sk_test_mock_key",
+            STRIPE_PUBLISHABLE_KEY="",
+        ):
+            d_resp = self.client.get(f"/api/v1/checkout/{session.checkout_id}/")
+            self.assertEqual(d_resp.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+            self.assertEqual(d_resp.data.get("code"), "PAYMENTS_UNAVAILABLE")
+
+    def test_stripe_webhook_bad_signature_returns_generic_invalid_signature_code(self):
+        """
+        Webhook with missing or invalid signature must return generic
+        {"status": "error", "code": "INVALID_SIGNATURE"} with HTTP 400 and never leak ErrorDetail repr.
+        """
+        payload = json.dumps({"type": "payment_intent.succeeded"})
+        with self.settings(STRIPE_WEBHOOK_SECRET="whsec_test_secret_123456"):
+            r_missing = self.client.post(
+                "/api/v1/checkout/webhook/",
+                data=payload,
+                content_type="application/json",
+            )
+            self.assertEqual(r_missing.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(r_missing.json(), {"status": "error", "code": "INVALID_SIGNATURE"})
+
+            r_invalid = self.client.post(
+                "/api/v1/checkout/webhook/",
+                data=payload,
+                content_type="application/json",
+                HTTP_STRIPE_SIGNATURE="t=1700000000,v1=deadbeef",
+            )
+            self.assertEqual(r_invalid.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(r_invalid.json(), {"status": "error", "code": "INVALID_SIGNATURE"})
+            self.assertNotIn("ErrorDetail", r_invalid.content.decode("utf-8"))
+
 
 # ── 11. Restricted Database Role & SECURITY DEFINER Tests ─────────────────────
 

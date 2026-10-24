@@ -115,3 +115,15 @@ def construct_stripe_event(payload: bytes, sig_header: str):
         raise ValidationError(f"Invalid webhook payload: {str(e)}")
     except stripe.error.SignatureVerificationError as e:
         raise ValidationError(f"Invalid webhook signature: {str(e)}")
+
+def is_valid_stripe_publishable_key(key: str | None) -> bool:
+    """
+    Validates that a configured Stripe publishable key is non-empty, starts with
+    pk_test_ or pk_live_, has a plausible length (>= 24 chars), and is not a placeholder.
+    """
+    if not key or not isinstance(key, str):
+        return False
+    trimmed = key.strip()
+    if "*" in trimmed or len(trimmed) < 24:
+        return False
+    return trimmed.startswith(("pk_test_", "pk_live_"))
