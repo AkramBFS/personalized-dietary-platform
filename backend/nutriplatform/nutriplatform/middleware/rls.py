@@ -1,4 +1,5 @@
 import logging
+from django.conf import settings
 from django.db import connection, transaction
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
@@ -83,7 +84,10 @@ class RLSMiddleware:
         if connection.vendor == 'postgresql':
             with transaction.atomic():
                 try:
-                    user = getattr(request, '_force_auth_user', None) or getattr(request, 'user', None)
+                    if getattr(settings, 'TESTING', False):
+                        user = getattr(request, '_force_auth_user', None) or getattr(request, 'user', None)
+                    else:
+                        user = getattr(request, 'user', None)
                     set_rls_context(user)
                     response = self.get_response(request)
                     return response
