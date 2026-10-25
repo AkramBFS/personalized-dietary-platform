@@ -176,6 +176,14 @@ DATABASES = {
     }
 }
 
+if 'test' in sys.argv or any('pytest' in arg for arg in sys.argv):
+    # Test runner requires owner credentials to create/drop test database and execute schema migrations
+    db_owner_user = config('DB_OWNER_USER', default='postgres')
+    db_owner_password = config('DB_OWNER_PASSWORD', default=None)
+    if db_owner_password:
+        DATABASES['default']['USER'] = db_owner_user
+        DATABASES['default']['PASSWORD'] = db_owner_password
+
 # ─── Password Hashers & Validation ───────────────────────────────────────────
 PASSWORD_HASHERS = [
     'django.contrib.auth.hashers.Argon2PasswordHasher',
