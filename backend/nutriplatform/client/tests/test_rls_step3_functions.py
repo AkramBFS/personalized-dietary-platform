@@ -455,3 +455,37 @@ class RLSStep3SecurityDefinerAndIsolationTests(TestCase):
                 self.assertEqual(new_id, 1)
                 cursor.execute("UPDATE public._test_defacl_probe SET label = 'updated' WHERE id = %s;", [new_id])
                 cursor.execute("DELETE FROM public._test_defacl_probe WHERE id = %s;", [new_id])
+
+    def test_truncate_and_audit_delete_denied_under_nutriplatform_app(self):
+        """
+        Verify that under SET LOCAL ROLE nutriplatform_app:
+        1. TRUNCATE is strictly denied on users (and all tables).
+        2. DELETE is denied on append-only financial audit log stripe_event_logs.
+        3. DELETE and UPDATE are denied on immutable axes_accesslog.
+        """
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL ROLE nutriplatform_app;")
+
+                # 1. TRUNCATE users must fail with permission denied (InsufficientPrivilege)
+                with self.assertRaises(ProgrammingError) as cm:
+                    with transaction.atomic():
+                        cursor.execute("TRUNCATE TABLE users CASCADE;")
+                self.assertIn("permission denied", str(cm.exception).lower())
+
+                # 2. DELETE on stripe_event_logs must fail with permission denied
+                with self.assertRaises(ProgrammingError) as cm:
+                    with transaction.atomic():
+                        cursor.execute("DELETE FROM stripe_event_logs;")
+                self.assertIn("permission denied", str(cm.exception).lower())
+
+                # 3. DELETE and UPDATE on axes_accesslog must fail with permission denied
+                with self.assertRaises(ProgrammingError) as cm:
+                    with transaction.atomic():
+                        cursor.execute("DELETE FROM axes_accesslog;")
+                self.assertIn("permission denied", str(cm.exception).lower())
+
+                with self.assertRaises(ProgrammingError) as cm:
+                    with transaction.atomic():
+                        cursor.execute("UPDATE axes_accesslog SET ip_address = '127.0.0.1';")
+                self.assertIn("permission denied", str(cm.exception).lower())
