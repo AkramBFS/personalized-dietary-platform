@@ -260,3 +260,119 @@ Branch: `feature/db-role-switch` (from `feature/hardening-secrets`). `AI_ASYNC_P
 
 ### 7.4 Known test-run caveat
 `users...test_historical_committed_tokens_rejected_and_blacklisted` fails on a stale `--keepdb` test DB (also with these changes stashed) and passes on a fresh DB. Run the suite without `--keepdb` for the release gate.
+
+
+---
+
+## 8. Database Role Switch & Privilege Hardening (Release 4, Session 4b)
+
+Branch: `feature/db-role-switch`. Runtime role switched to `nutriplatform_app` with `DB_REQUIRE_RESTRICTED_ROLE=True`.
+
+### 8.1 Definitive Role Separation Matrix
+
+| Operational Capability | Database Owner (`postgres`) | Restricted Application Role (`nutriplatform_app`) |
+| :--- | :--- | :--- |
+| **Superuser / BYPASSRLS** | Yes (`rolsuper=True`, `rolbypassrls=True`) | **No** (`rolsuper=False`, `rolbypassrls=False`) |
+| **Schema DDL & Migrations** | `CREATE`, `ALTER`, `DROP TABLE / INDEX / FUNCTION` | **Denied** (no DDL privileges in schema `public`) |
+| **TRUNCATE, REFERENCES, TRIGGER** | Full | **Denied** (Revoked across all 45 public tables in migration `client.0011`) |
+| **Test Suite Provisioning** | Creates scratch test database & runs migrations | Denied |
+| **Test Fixture Setup / Teardown** | Runs setup & unconstrained cleanup in `RestrictedRoleDiscoverRunner` | Denied table truncation |
+| **Runtime HTTP Web Requests** | Not permitted at runtime (`nutriplatform.E006` blocks boot) | **Active Role** via `SET ROLE nutriplatform_app;` (bound by RLS) |
+| **Worker Daemons (`run_ai_worker`)** | Not permitted at runtime | **Active Role** via `SET ROLE nutriplatform_app;` (bound by RLS) |
+| **Audit Log Tables** | Full | Append-only: `INSERT, SELECT` on `stripe_event_logs`, `axes_accessfailurelog`, `django_admin_log` |
+
+### 8.2 Definitive Per-Table Grant Matrix (Raw `\dp` Verification)
+
+Verified from `information_schema.role_table_grants` under `nutriplatform_app`:
+
+| Table Name | Granted Privileges | Revoked / Prohibited Privileges | RLS Status | Security Rationale |
+| :--- | :--- | :--- | :--- | :--- |
+| `ai_calorie_logs` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | **RLS Forced** | Tenant isolated by `client.user_id` or `is_staff` / `is_system_worker` |
+| `auth_group` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Django auth group configuration |
+| `auth_group_permissions` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Django auth group mapping |
+| `auth_permission` | **SELECT** | INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER | No | Read-only static permission lookup |
+| `axes_accessattempt` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Lockout attempt counter tracking |
+| `axes_accessattemptexpiration` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Lockout expiration tracking |
+| `axes_accessfailurelog` | **SELECT, INSERT** | UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER | No | Immutable audit log of failed login attempts |
+| `axes_accesslog` | SELECT, INSERT, UPDATE | DELETE, TRUNCATE, REFERENCES, TRIGGER | No | Login session log; UPDATE permitted only for `logout_time` |
+| `blogs` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Public content managed via application permissions |
+| `checkout_sessions` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Stripe checkout mapping; tenant checked via DRF query filter |
+| `clients` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | **RLS Forced** | Tenant isolated by `user_id` or `is_staff` |
+| `comments` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | User comments on blog posts |
+| `consultations` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | **RLS Forced** | Isolated by client or nutritionist `user_id` or `is_staff` |
+| `countries` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Reference lookup table |
+| `daily_progress_metrics` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | **RLS Forced** | Isolated by client `user_id` or `is_staff` |
+| `django_admin_log` | **SELECT, INSERT** | UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER | No | Immutable Django admin action audit log |
+| `django_content_type` | **SELECT** | INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER | No | Read-only static Django metadata |
+| `django_migrations` | **SELECT** | INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER | No | Read-only migration history lookup at runtime |
+| `django_session` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Django web session store |
+| `feedback_to_admin` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Feedback inquiries to admin |
+| `goals` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Reference lookup table |
+| `invoices` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | **RLS Forced** | Isolated by client or nutritionist `user_id` or `is_staff` |
+| `languages` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Reference lookup table |
+| `notifications` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | User notification alerts |
+| `nutritionist_availability` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Nutritionist calendar slots |
+| `nutritionist_holidays` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Nutritionist holiday schedule |
+| `nutritionist_languages` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Nutritionist language mapping |
+| `nutritionist_patients` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Nutritionist-client relationship assignment |
+| `nutritionists` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Nutritionist professional profiles |
+| `patient_notes` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | **RLS Forced** | Isolated by assigned nutritionist or client `user_id` or `is_staff` |
+| `plan_moderation_logs` | **SELECT, INSERT** | UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER | No | Immutable plan approval audit log |
+| `plan_ratings` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Ratings and reviews for meal plans |
+| `plans` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Meal plans marketplace catalog |
+| `posts` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Social / forum posts |
+| `premium_subscriptions` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | **RLS Forced** | Isolated by client `user_id` or `is_staff` |
+| `service_reviews` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Service reviews |
+| `specializations` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Reference lookup table |
+| `stripe_event_logs` | **SELECT, INSERT** | UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER | No | Append-only idempotency ledger of incoming Stripe webhooks |
+| `subscription_tier_pricing` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Pricing catalog for subscription tiers |
+| `token_blacklist_blacklistedtoken` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Revoked JWT blacklist entries |
+| `token_blacklist_outstandingtoken` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Issued JWT refresh token tracking |
+| `user_plans` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | **RLS Forced** | Isolated by client `user_id` or `is_staff` |
+| `users` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Core authentication & user identity |
+| `users_groups` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Django user group relationships |
+| `users_user_permissions` | SELECT, INSERT, UPDATE, DELETE | TRUNCATE, REFERENCES, TRIGGER | No | Django user explicit permissions |
+
+### 8.3 Security Architecture: What RLS Does and Does Not Protect
+
+> [!WARNING]
+> **RLS Boundary Threat Model**:
+> 1. **Protection Scope**: Session-variable Row-Level Security (`app.current_user_id`, `app.is_staff`, `app.is_system_worker`) strictly protects against **missed application-level WHERE filters** and **tenant cross-contamination** within authorized application workflows.
+> 2. **SQL Injection Limit**: RLS does **NOT** protect against arbitrary SQL injection. An attacker capable of executing arbitrary SQL queries can execute `SET LOCAL app.is_staff = 'true'` or `SET LOCAL app.current_user_id = '<target_id>'`, immediately defeating policy restrictions.
+> 3. **Direct User Privilege Escalation**: Because `nutriplatform_app` holds `UPDATE` on the `users` table, an attacker with SQL injection can modify `users.is_staff = True` or `users.role = 'high_admin'`. RLS must be paired with prepared statements, strict input validation, and parameterized ORM queries.
+
+### 8.4 Zero-Downtime Rollback Procedure
+
+If the restricted role causes unexpected runtime regressions in production, execute this time-boxed rollback procedure (< 2 minutes):
+
+1. **Activate Emergency Break-Glass**:
+   - Update `backend/nutriplatform/.env`:
+     ```ini
+     ALLOW_SUPERUSER_DB_ROLE=True
+     DB_USER=postgres
+     DB_PASSWORD=<owner_db_password>
+     ```
+   - *Note*: If `ALLOW_SUPERUSER_DB_ROLE=True` is omitted, boot check `nutriplatform.E006` will immediately abort startup.
+2. **Restart Services**:
+   - `docker compose restart backend worker` (or `systemctl restart nutriplatform-backend nutriplatform-worker`).
+3. **Verify Audit Trail**:
+   - Check application logs to confirm the critical warning was emitted:
+     `CRITICAL ... [SECURITY RISK] Database connected as superuser/BYPASSRLS role 'postgres'. This bypasses Row Level Security!`
+   - Note: `axes_accesslog` records user authentication attempts, not database superuser bypass events. The `nutriplatform.security` audit logger provides the authoritative bypass trail.
+4. **Re-Verify Health**:
+   - Execute `scripts/preflight.sh` (or `scripts/preflight.ps1`). It will report warning `W001` instead of error `E006`.
+5. **Post-Rollback Triage**:
+   - Investigate the specific failing query or missing grant using `run_command` logs or PostgreSQL logs (`log_min_messages = error`).
+   - Fix in a forward migration or grant script before re-enabling restricted role.
+
+### 8.5 Corrections from Session 4a
+
+1. **Checkout Modes**:
+   - Live checkout tests in Step 5 used **Real Stripe Test Mode** (`PAYMENTS_MODE=live` with `sk_test_...` and real test payment methods `pm_card_visa` forwarded by `stripe listen`).
+   - Fake mode (`PAYMENTS_MODE=fake` with `pi_test_...` synthetic tokens) is strictly confined to local unit tests where network calls are mocked.
+2. **AI Execution Mode**:
+   - `AI_ASYNC_PIPELINE=False` is the permanent repository default. The AI inference call executes synchronously/inline within the web request handler.
+   - `AI_ASYNC_PIPELINE=True` was activated exclusively during Step 5.2 live verification to validate `AICalorieLog` queueing (`HTTP 202`), worker daemon claiming (`run_ai_worker --once`), and staff queue-health reporting, after which it was restored to `False`.
+3. **User ID Sequence & Database Seeding**:
+   - In earlier test runs, user ID 7 was created during manual API probing as a temporary superuser. That row and all transient scratch test fixtures have been removed from the database.
+   - The authoritative `seed_demo_accounts` command idempotently provisions `demo_nutritionist` (ID 1), `demo_client` (ID 1), and `demo_admin` (ID 3). Duplicate reference entries in `Country` were removed to ensure clean re-seeding.

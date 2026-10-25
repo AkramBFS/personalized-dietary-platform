@@ -30,6 +30,15 @@ $pgHost = if ($env:DB_HOST) { $env:DB_HOST } else { "localhost" }
 $pgPort = if ($env:DB_PORT) { $env:DB_PORT } else { "5432" }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$backendEnv = Join-Path (Split-Path -Parent $scriptDir) "backend\nutriplatform\.env"
+
+# If PGPASSWORD is not set, load owner password from backend/.env so psql never hangs
+if ([string]::IsNullOrWhiteSpace($env:PGPASSWORD) -and (Test-Path $backendEnv)) {
+    $ownerPass = python -c "import dotenv; print(dotenv.dotenv_values(r'$backendEnv').get('DB_PASSWORD', ''))"
+    if ($ownerPass) {
+        $env:PGPASSWORD = $ownerPass.Trim()
+    }
+}
 $sqlFile = Join-Path $scriptDir "rotate_db_role_password.sql"
 
 $env:NEW_APP_DB_PASSWORD = $newPassword
