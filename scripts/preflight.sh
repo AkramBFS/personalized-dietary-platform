@@ -92,20 +92,36 @@ if command -v ss >/dev/null 2>&1; then
     echo "[INFO] Listener sockets: redis_6379=${redis_bind:-down} postgres_5432=${pg_bind:-down}"
 fi
 
-# 4. Check bootstrap password rejected for nutriplatform_app
+# 4. Check bootstrap password rejected for nutriplatform_app (dynamically read from migration 0006, never print password)
 python - "$ROOT_DIR/backend/nutriplatform" <<'PY' || failures=$((failures + 1))
-import os, sys, psycopg2, dotenv
-be = dotenv.dotenv_values(os.path.join(sys.argv[1], ".env"))
+import os, sys, re, psycopg2, dotenv
+root_backend = sys.argv[1]
+be = dotenv.dotenv_values(os.path.join(root_backend, ".env"))
 host = be.get("DB_HOST", "localhost")
 port = be.get("DB_PORT", "5432")
 db = be.get("DB_NAME", "NutriPlat_db_rebuilt")
+mig_path = os.path.join(root_backend, "client/migrations/0006_force_row_level_security.py")
+pwd = ""
+if os.path.exists(mig_path):
+    with open(mig_path, "r", encoding="utf-8") as f:
+        m = re.search(r"PASSWORD\s+'([^']+)'", f.read())
+        if m:
+            pwd = m.group(1)
+if not pwd:
+    pwd = os.environ.get("BOOTSTRAP_NUTRI_PASS", "")
+
+pwd_len = len(pwd)
+if pwd_len == 0:
+    print("[FAIL] Bootstrap password guard: empty password (len=0) - failing closed!")
+    sys.exit(1)
+
 try:
-    conn = psycopg2.connect(dbname=db, user="nutriplatform_app", password="app_secure_password_dev", host=host, port=port)
+    conn = psycopg2.connect(dbname=db, user="nutriplatform_app", password=pwd, host=host, port=port)
     conn.close()
-    print("[FAIL] Security alert: nutriplatform_app accessible using bootstrap password!")
+    print(f"[FAIL] Security alert: nutriplatform_app accessible using bootstrap password (len={pwd_len})!")
     sys.exit(1)
 except Exception:
-    print("[PASS] Bootstrap password guard: nutriplatform_app default password rejected")
+    print(f"[PASS] Bootstrap password guard: migration 0006 default password (len={pwd_len}) rejected")
 PY
 
 # 5. Check current DB role and enforce DB_REQUIRE_RESTRICTED_ROLE gate

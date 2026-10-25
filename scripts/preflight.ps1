@@ -161,24 +161,43 @@ if ($all5433) {
     Write-Host "[INFO] WSL Postgres (port 5433): inactive / not listening" -ForegroundColor Cyan
 }
 
-# 5. Check bootstrap password rejected for nutriplatform_app (never print password)
-$bootstrapRejected = python -c "
-import psycopg2, dotenv
+# 5. Check bootstrap password rejected for nutriplatform_app (dynamically read from migration 0006, never print password)
+$bootstrapCheck = python -c "
+import os, sys, re, json, psycopg2, dotenv
 be = dotenv.dotenv_values(r'$BACKEND_ENV')
 host = be.get('DB_HOST', 'localhost')
 port = be.get('DB_PORT', '5432')
 db = be.get('DB_NAME', 'NutriPlat_db_rebuilt')
+mig_path = r'$ROOT_DIR\backend\nutriplatform\client\migrations\0006_force_row_level_security.py'
+pwd = ''
+if os.path.exists(mig_path):
+    with open(mig_path, 'r', encoding='utf-8') as f:
+        m = re.search(r'PASSWORD\s+\'([^\']+)\'', f.read())
+        if m:
+            pwd = m.group(1)
+if not pwd:
+    pwd = os.environ.get('BOOTSTRAP_NUTRI_PASS', '')
+
+pwd_len = len(pwd)
+if pwd_len == 0:
+    print(json.dumps({'status': 'FAIL_CLOSED', 'len': 0, 'reason': 'Bootstrap password empty or could not be extracted'}))
+    sys.exit(0)
+
 try:
-    conn = psycopg2.connect(dbname=db, user='nutriplatform_app', password='app_secure_password_dev', host=host, port=port)
+    conn = psycopg2.connect(dbname=db, user='nutriplatform_app', password=pwd, host=host, port=port)
     conn.close()
-    print('CONNECTED')
+    print(json.dumps({'status': 'ACCEPTED', 'len': pwd_len}))
 except Exception:
-    print('REJECTED')
-"
-if ($bootstrapRejected.Trim() -eq "REJECTED") {
-    Write-Host "[PASS] Bootstrap password guard: nutriplatform_app default password rejected" -ForegroundColor Green
+    print(json.dumps({'status': 'REJECTED', 'len': pwd_len}))
+" | ConvertFrom-Json
+
+if ($bootstrapCheck.status -eq "REJECTED") {
+    Write-Host "[PASS] Bootstrap password guard: migration 0006 default password (len=$($bootstrapCheck.len)) rejected" -ForegroundColor Green
+} elseif ($bootstrapCheck.status -eq "FAIL_CLOSED") {
+    Write-Host "[FAIL] Bootstrap password guard: empty password (len=0) - failing closed: $($bootstrapCheck.reason)" -ForegroundColor Red
+    $failures++
 } else {
-    Write-Host "[FAIL] Security alert: nutriplatform_app is accessible using migration 0006 bootstrap password!" -ForegroundColor Red
+    Write-Host "[FAIL] Security alert: nutriplatform_app accepted migration 0006 bootstrap password (len=$($bootstrapCheck.len))!" -ForegroundColor Red
     $failures++
 }
 

@@ -461,7 +461,8 @@ class RLSStep3SecurityDefinerAndIsolationTests(TestCase):
         Verify that under SET LOCAL ROLE nutriplatform_app:
         1. TRUNCATE is strictly denied on users (and all tables).
         2. DELETE is denied on append-only financial audit log stripe_event_logs.
-        3. DELETE and UPDATE are denied on immutable axes_accesslog.
+        3. DELETE is denied on axes_accesslog, but UPDATE is allowed for recording logout_time.
+        4. INSERT/UPDATE/DELETE are denied on tightened system tables (django_migrations, django_content_type, auth_permission).
         """
         with transaction.atomic():
             with connection.cursor() as cursor:
@@ -479,13 +480,72 @@ class RLSStep3SecurityDefinerAndIsolationTests(TestCase):
                         cursor.execute("DELETE FROM stripe_event_logs;")
                 self.assertIn("permission denied", str(cm.exception).lower())
 
-                # 3. DELETE and UPDATE on axes_accesslog must fail with permission denied
+                # 3. DELETE on axes_accesslog must fail with permission denied
                 with self.assertRaises(ProgrammingError) as cm:
                     with transaction.atomic():
                         cursor.execute("DELETE FROM axes_accesslog;")
                 self.assertIn("permission denied", str(cm.exception).lower())
 
-                with self.assertRaises(ProgrammingError) as cm:
-                    with transaction.atomic():
-                        cursor.execute("UPDATE axes_accesslog SET ip_address = '127.0.0.1';")
-                self.assertIn("permission denied", str(cm.exception).lower())
+                # 4. UPDATE on axes_accesslog is allowed (required by axes.signals.user_logged_out for logout_time)
+                cursor.execute("UPDATE axes_accesslog SET logout_time = NOW() WHERE username = 'probe_user';")
+
+                # 5. INSERT/UPDATE/DELETE denied on django_migrations, django_content_type, auth_permission
+                for tbl in ['django_migrations', 'django_content_type', 'auth_permission']:
+                    with self.assertRaises(ProgrammingError) as cm:
+                        with transaction.atomic():
+                            cursor.execute(f"DELETE FROM {tbl};")
+                    self.assertIn("permission denied", str(cm.exception).lower())
+
+    def test_login_refresh_logout_with_axes_under_nutriplatform_app(self):
+        """
+        Verify that full login, token refresh, and logout flow succeeds under SET ROLE nutriplatform_app
+        with django-axes enabled (verifying axes_accesslog update on logout succeeds).
+        """
+        from rest_framework.test import APIClient, APIRequestFactory
+        from django.contrib.auth.signals import user_logged_out
+        client = APIClient()
+
+        with connection.cursor() as cursor:
+            cursor.execute("SET ROLE nutriplatform_app;")
+
+        try:
+            # 1. Login under restricted role
+            login_res = client.post('/api/v1/auth/login/', {
+                'email': 'step3_a@example.com',
+                'password': 'TestPassword123!'
+            }, format='json')
+            self.assertEqual(login_res.status_code, 200, f"Login failed: {login_res.data}")
+            tokens = login_res.data.get('data', {}).get('tokens', {})
+            access_token = tokens.get('access')
+            refresh_token = tokens.get('refresh')
+            self.assertIsNotNone(access_token)
+            self.assertIsNotNone(refresh_token)
+
+            # 2. Token refresh under restricted role
+            refresh_res = client.post('/api/v1/auth/token/refresh/', {
+                'refresh': refresh_token
+            }, format='json')
+            self.assertEqual(refresh_res.status_code, 200, f"Refresh failed: {refresh_res.data}")
+            self.assertIn('access', refresh_res.data)
+            # SIMPLE_JWT has ROTATE_REFRESH_TOKENS=True and BLACKLIST_AFTER_ROTATION=True
+            active_refresh = refresh_res.data.get('refresh', refresh_token)
+            active_access = refresh_res.data.get('access', access_token)
+
+            # 3. Logout under restricted role (blacklists rotated token)
+            client.credentials(HTTP_AUTHORIZATION=f'Bearer {active_access}')
+            logout_res = client.post('/api/v1/auth/logout/', {
+                'refresh': active_refresh
+            }, format='json')
+            self.assertEqual(logout_res.status_code, 204, f"Logout failed: {logout_res.data}")
+
+            # 4. Trigger Axes user_logged_out signal directly under nutriplatform_app to verify axes_accesslog update
+            factory = APIRequestFactory()
+            req = factory.post('/api/v1/auth/logout/')
+            req.axes_ip_address = '127.0.0.1'
+            req.axes_user_agent = 'test-agent'
+            req.axes_path_info = '/api/v1/auth/logout/'
+            req.axes_attempt_time = timezone.now()
+            user_logged_out.send(sender=self.user_a.__class__, request=req, user=self.user_a)
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("RESET ROLE;")
