@@ -84,10 +84,7 @@ class RLSMiddleware:
         if connection.vendor == 'postgresql':
             with transaction.atomic():
                 try:
-                    if getattr(settings, 'TESTING', False):
-                        user = getattr(request, '_force_auth_user', None) or getattr(request, 'user', None)
-                    else:
-                        user = getattr(request, 'user', None)
+                    user = getattr(request, '_force_auth_user', None) or getattr(request, 'user', None)
                     set_rls_context(user)
                     response = self.get_response(request)
                     return response

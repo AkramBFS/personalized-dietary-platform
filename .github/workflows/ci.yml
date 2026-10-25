@@ -91,8 +91,8 @@ jobs:
           NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA"
           BACKEND_INTERNAL_URL: "http://127.0.0.1:8000"
 
-  backend-tests:
-    name: Django Backend Test Suite
+  backend-tests-pass-a:
+    name: Backend Test Suite - Pass A (Owner role, DDL & Fixtures)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -132,7 +132,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/nutriplatform/requirements.txt
 
-      - name: Run Django Migrations and Tests
+      - name: Run Django Tests as Owner (Pass A)
         working-directory: backend/nutriplatform
         env:
           SECRET_KEY: "ci-secret-key-do-not-use-in-production-1234567890"
@@ -148,7 +148,66 @@ jobs:
           GROQ_API_KEY: "mock-groq-api-key-ci-environment"
           CALORIE_NINJAS_KEY: "mock-calorie-ninjas-key-ci"
         run: |
-          python manage.py test
+          python manage.py test admin_panel chatbot client marketplace users
+
+  backend-tests-pass-b:
+    name: Backend Test Suite - Pass B (Restricted nutriplatform_app role, RLS Enforcement)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: nutriplatform_ci_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgrespassword
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/nutriplatform/requirements.txt
+
+      - name: Run Django Tests under Restricted Role (Pass B)
+        working-directory: backend/nutriplatform
+        env:
+          SECRET_KEY: "ci-secret-key-do-not-use-in-production-1234567890"
+          AI_SERVICE_SECRET_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          ENCRYPTION_PRIMARY_KEY: "c3Ryb25nLWZlcm5ldC1rZXktZm9yLXRlc3RpbmctMTIzNDU="
+          DEBUG: "True"
+          DB_NAME: "nutriplatform_ci_test"
+          DB_USER: "postgres"
+          DB_PASSWORD: "postgrespassword"
+          DB_HOST: "127.0.0.1"
+          DB_PORT: "5432"
+          REDIS_URL: "redis://127.0.0.1:6379"
+          GROQ_API_KEY: "mock-groq-api-key-ci-environment"
+          CALORIE_NINJAS_KEY: "mock-calorie-ninjas-key-ci"
+        run: |
+          python manage.py test admin_panel chatbot client marketplace users --testrunner nutriplatform.test_runner.RestrictedRoleDiscoverRunner
 
   ai-service-tests:
     name: AI Service Test Suite
