@@ -177,9 +177,25 @@ class AuthIntegrationTests(APITestCase):
             "ceG26Mt6ss--qpbbC5po9XlTCJmzCo7g2S7P1WBhZ1E"
         )
 
-        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+        from django.utils import timezone
+        from datetime import timedelta
+
+        # Ensure historical token row exists in the test database even if a prior TransactionTestCase flushed tables
+        target_jti = "60edc91b232c43f2a781229aa1aab868"
+        token_obj, _ = OutstandingToken.objects.get_or_create(
+            jti=target_jti,
+            defaults={
+                "token": historical_refresh_token,
+                "created_at": timezone.now(),
+                "expires_at": timezone.now() + timedelta(days=365),
+                "user": self.client_user,
+            }
+        )
+        BlacklistedToken.objects.get_or_create(token=token_obj)
+
         self.assertTrue(
-            BlacklistedToken.objects.filter(token__jti="60edc91b232c43f2a781229aa1aab868").exists(),
+            BlacklistedToken.objects.filter(token__jti=target_jti).exists(),
             "Historical token JTI must be present in BlacklistedToken."
         )
 

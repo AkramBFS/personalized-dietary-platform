@@ -302,6 +302,16 @@ class AuthoritativeMediaServeViewTests(TestCase):
                 resp = self.api.get('/media/profiles/clients/c1_avatar.jpg')
                 self.assertEqual(resp.status_code, 200)
 
+                # Test avatar check for assigned nutritionist 1 -> 200
+                self.api.force_authenticate(user=self.user_nutri1)
+                resp = self.api.get('/media/profiles/clients/c1_avatar.jpg')
+                self.assertEqual(resp.status_code, 200)
+
+                # Test avatar check for unrelated nutritionist 2 -> 403
+                self.api.force_authenticate(user=self.user_nutri2)
+                resp = self.api.get('/media/profiles/clients/c1_avatar.jpg')
+                self.assertEqual(resp.status_code, 403)
+
                 # Test avatar check for unassigned client 2 -> 403
                 self.api.force_authenticate(user=self.user_client2)
                 resp = self.api.get('/media/profiles/clients/c1_avatar.jpg')
