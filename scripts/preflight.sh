@@ -92,17 +92,40 @@ if command -v ss >/dev/null 2>&1; then
     echo "[INFO] Listener sockets: redis_6379=${redis_bind:-down} postgres_5432=${pg_bind:-down}"
 fi
 
-# 4. Check current DB role
+# 4. Check bootstrap password rejected for nutriplatform_app
+python - "$ROOT_DIR/backend/nutriplatform" <<'PY' || failures=$((failures + 1))
+import os, sys, psycopg2, dotenv
+be = dotenv.dotenv_values(os.path.join(sys.argv[1], ".env"))
+host = be.get("DB_HOST", "localhost")
+port = be.get("DB_PORT", "5432")
+db = be.get("DB_NAME", "NutriPlat_db_rebuilt")
+try:
+    conn = psycopg2.connect(dbname=db, user="nutriplatform_app", password="app_secure_password_dev", host=host, port=port)
+    conn.close()
+    print("[FAIL] Security alert: nutriplatform_app accessible using bootstrap password!")
+    sys.exit(1)
+except Exception:
+    print("[PASS] Bootstrap password guard: nutriplatform_app default password rejected")
+PY
+
+# 5. Check current DB role and enforce DB_REQUIRE_RESTRICTED_ROLE gate
 python - "$ROOT_DIR/backend/nutriplatform" <<'PY' || failures=$((failures + 1))
 import os, sys, django
 sys.path.insert(0, sys.argv[1])
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "nutriplatform.settings")
 django.setup()
+from django.conf import settings
 from django.db import connection
+require_restricted = getattr(settings, "DB_REQUIRE_RESTRICTED_ROLE", False)
 with connection.cursor() as cur:
     cur.execute("SELECT current_database(), r.rolname, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname = current_user;")
     db, rolname, rolsuper, rolbypassrls = cur.fetchone()
     print(f"[INFO] Database Role: db={db} role={rolname} rolsuper={rolsuper} rolbypassrls={rolbypassrls}")
+    if require_restricted and (rolsuper or rolbypassrls):
+        print(f"[FAIL] DB_REQUIRE_RESTRICTED_ROLE=True but running as rolsuper={rolsuper} rolbypassrls={rolbypassrls}!")
+        sys.exit(1)
+    else:
+        print(f"[PASS] DB role enforcement: check passed (require_restricted={require_restricted})")
 PY
 
 echo "=================================================================="

@@ -126,7 +126,7 @@ if (-not $redisListeners) {
     }
 }
 
-# 4. Check PostgreSQL listening on localhost only (port 5432)
+# 4. Check PostgreSQL listening on localhost only (port 5432 and optional WSL 5433)
 $all5432 = Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue
 $pgListeners = $all5432 | Where-Object {
     $proc = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue
@@ -146,21 +146,72 @@ if (-not $pgListeners) {
     }
 }
 
-# 5. Check current DB role (name, rolsuper, rolbypassrls)
-$dbRoleInfo = python -c "
-import os, sys, django
+# Optional WSL PostgreSQL port 5433 check
+$all5433 = Get-NetTCPConnection -LocalPort 5433 -State Listen -ErrorAction SilentlyContinue
+if ($all5433) {
+    $nonLoopback5433 = $all5433 | Where-Object { $_.LocalAddress -notin @("127.0.0.1", "::1") }
+    $addrs5433 = ($all5433 | Select-Object -ExpandProperty LocalAddress | Sort-Object -Unique) -join ", "
+    if ($nonLoopback5433) {
+        Write-Host "[FAIL] WSL Postgres (port 5433) listening on non-loopback address: $addrs5433" -ForegroundColor Red
+        $failures++
+    } else {
+        Write-Host "[PASS] WSL Postgres (port 5433): listening on loopback only ($addrs5433)" -ForegroundColor Green
+    }
+} else {
+    Write-Host "[INFO] WSL Postgres (port 5433): inactive / not listening" -ForegroundColor Cyan
+}
+
+# 5. Check bootstrap password rejected for nutriplatform_app (never print password)
+$bootstrapRejected = python -c "
+import psycopg2, dotenv
+be = dotenv.dotenv_values(r'$BACKEND_ENV')
+host = be.get('DB_HOST', 'localhost')
+port = be.get('DB_PORT', '5432')
+db = be.get('DB_NAME', 'NutriPlat_db_rebuilt')
+try:
+    conn = psycopg2.connect(dbname=db, user='nutriplatform_app', password='app_secure_password_dev', host=host, port=port)
+    conn.close()
+    print('CONNECTED')
+except Exception:
+    print('REJECTED')
+"
+if ($bootstrapRejected.Trim() -eq "REJECTED") {
+    Write-Host "[PASS] Bootstrap password guard: nutriplatform_app default password rejected" -ForegroundColor Green
+} else {
+    Write-Host "[FAIL] Security alert: nutriplatform_app is accessible using migration 0006 bootstrap password!" -ForegroundColor Red
+    $failures++
+}
+
+# 6. Check current DB role (name, rolsuper, rolbypassrls, and DB_REQUIRE_RESTRICTED_ROLE gate)
+$roleCheckJson = python -c "
+import os, sys, json, django, dotenv
 sys.path.insert(0, r'$ROOT_DIR\backend\nutriplatform')
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'nutriplatform.settings')
 django.setup()
+from django.conf import settings
 from django.db import connection
+require_restricted = getattr(settings, 'DB_REQUIRE_RESTRICTED_ROLE', False)
 with connection.cursor() as cur:
     cur.execute('SELECT current_database(), r.rolname, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname = current_user;')
     db, rolname, rolsuper, rolbypassrls = cur.fetchone()
-    print(f'db={db} role={rolname} rolsuper={rolsuper} rolbypassrls={rolbypassrls}')
-"
-Write-Host "[INFO] Database Role: $dbRoleInfo" -ForegroundColor Cyan
+print(json.dumps({
+    'db': db,
+    'role': rolname,
+    'rolsuper': bool(rolsuper),
+    'rolbypassrls': bool(rolbypassrls),
+    'require_restricted': bool(require_restricted)
+}))
+" | ConvertFrom-Json
 
-# 6. Check required services up (Backend 8000, Frontend 3000, Stripe listener)
+Write-Host "[INFO] Database Role: db=$($roleCheckJson.db) role=$($roleCheckJson.role) rolsuper=$($roleCheckJson.rolsuper) rolbypassrls=$($roleCheckJson.rolbypassrls)" -ForegroundColor Cyan
+if ($roleCheckJson.require_restricted -and ($roleCheckJson.rolsuper -or $roleCheckJson.rolbypassrls)) {
+    Write-Host "[FAIL] DB_REQUIRE_RESTRICTED_ROLE=True but running as rolsuper=$($roleCheckJson.rolsuper) rolbypassrls=$($roleCheckJson.rolbypassrls)!" -ForegroundColor Red
+    $failures++
+} else {
+    Write-Host "[PASS] DB role enforcement: check passed (require_restricted=$($roleCheckJson.require_restricted))" -ForegroundColor Green
+}
+
+# 7. Check required services up (Backend 8000, Frontend 3000, Stripe listener)
 $beUp = [bool](Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue)
 $feUp = [bool](Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue)
 $stripeProc = Get-Process -Name "stripe" -ErrorAction SilentlyContinue
