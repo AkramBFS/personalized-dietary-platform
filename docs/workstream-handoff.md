@@ -248,6 +248,7 @@ Branch: `feature/db-role-switch` (from `feature/hardening-secrets`). `AI_ASYNC_P
 - `client/job_queue.py`: `is_system_worker=True` now sets `app.is_staff='false'`; `complete_job` no longer joins `clients`.
 - Only `claim_next_job`, `complete_job`, `fail_job` (worker) set `is_system_worker`.
 - `utils/media_views.py`, `marketplace/checkout_views.py` (refund webhook) and the management commands use transaction-local RLS context.
+- Security architecture note: session-variable RLS guards against missed filters, not against SQL injection, since an attacker with arbitrary SQL can SET the variables.
 
 ### 7.3 Tests
 `client/tests/test_rls_step3_functions.py` (6 tests): function ownership/staff rules, FORCE RLS binds a non-BYPASSRLS definer, `is_system_worker` reaches only `ai_calorie_logs`, web request cannot inject the flag, `premium_subscriptions` isolation, default privileges.
