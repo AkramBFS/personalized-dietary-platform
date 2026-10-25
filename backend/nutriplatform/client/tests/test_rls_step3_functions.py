@@ -1,7 +1,7 @@
 from datetime import timedelta
 from django.db import connection, transaction
 from django.db.utils import ProgrammingError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -474,19 +474,35 @@ class RLSStep3SecurityDefinerAndIsolationTests(TestCase):
                         cursor.execute("TRUNCATE TABLE users CASCADE;")
                 self.assertIn("permission denied", str(cm.exception).lower())
 
-                # 2. DELETE on stripe_event_logs must fail with permission denied
+                # 2. DELETE and UPDATE on stripe_event_logs must fail with permission denied (append-only ledger)
                 with self.assertRaises(ProgrammingError) as cm:
                     with transaction.atomic():
                         cursor.execute("DELETE FROM stripe_event_logs;")
                 self.assertIn("permission denied", str(cm.exception).lower())
 
-                # 3. DELETE on axes_accesslog must fail with permission denied
+                with self.assertRaises(ProgrammingError) as cm:
+                    with transaction.atomic():
+                        cursor.execute("UPDATE stripe_event_logs SET event_type = 'tampered';")
+                self.assertIn("permission denied", str(cm.exception).lower())
+
+                # 3. DELETE and UPDATE on immutable audit tables must fail with permission denied
+                for tbl in ['axes_accessfailurelog', 'django_admin_log', 'plan_moderation_logs']:
+                    with self.assertRaises(ProgrammingError) as cm:
+                        with transaction.atomic():
+                            cursor.execute(f"UPDATE {tbl} SET id = id;")
+                    self.assertIn("permission denied", str(cm.exception).lower())
+
+                    with self.assertRaises(ProgrammingError) as cm:
+                        with transaction.atomic():
+                            cursor.execute(f"DELETE FROM {tbl};")
+                    self.assertIn("permission denied", str(cm.exception).lower())
+
+                # 4. DELETE on axes_accesslog must fail, but UPDATE is allowed (for axes user_logged_out)
                 with self.assertRaises(ProgrammingError) as cm:
                     with transaction.atomic():
                         cursor.execute("DELETE FROM axes_accesslog;")
                 self.assertIn("permission denied", str(cm.exception).lower())
 
-                # 4. UPDATE on axes_accesslog is allowed (required by axes.signals.user_logged_out for logout_time)
                 cursor.execute("UPDATE axes_accesslog SET logout_time = NOW() WHERE username = 'probe_user';")
 
                 # 5. INSERT/UPDATE/DELETE denied on django_migrations, django_content_type, auth_permission
@@ -495,6 +511,57 @@ class RLSStep3SecurityDefinerAndIsolationTests(TestCase):
                         with transaction.atomic():
                             cursor.execute(f"DELETE FROM {tbl};")
                     self.assertIn("permission denied", str(cm.exception).lower())
+
+    @override_settings(AXES_ENABLED=True, AXES_ENABLE_ACCESS_FAILURE_LOG=True, RATELIMIT_ENABLE=False, NUM_PROXIES=0)
+    def test_axes_failed_login_lockout_and_success_under_nutriplatform_app(self):
+        """
+        Verify that under SET ROLE nutriplatform_app:
+        1. Failed login writes to axes_accessattempt and axes_accessfailurelog.
+        2. Repeated failed logins trigger axes lockout.
+        3. A subsequent successful login with valid credentials succeeds and creates axes_accesslog.
+        """
+        from rest_framework.test import APIClient
+        from axes.models import AccessAttempt, AccessFailureLog
+        client = APIClient()
+
+        with connection.cursor() as cursor:
+            cursor.execute("SET ROLE nutriplatform_app;")
+
+        try:
+            initial_failures = AccessFailureLog.objects.count()
+
+            # 1. Failed login under restricted role
+            fail_res = client.post('/api/v1/auth/login/', {
+                'email': 'step3_a@example.com',
+                'password': 'WrongPassword123!'
+            }, format='json', REMOTE_ADDR='192.168.1.100')
+            self.assertEqual(fail_res.status_code, 401)
+            self.assertGreater(AccessFailureLog.objects.count(), initial_failures)
+            self.assertTrue(AccessAttempt.objects.filter(username='step3_a@example.com').exists())
+
+            # 2. Repeated failures causing lockout
+            for _ in range(5):
+                client.post('/api/v1/auth/login/', {
+                    'email': 'step3_a@example.com',
+                    'password': 'WrongPassword123!'
+                }, format='json', REMOTE_ADDR='192.168.1.100')
+
+            lockout_res = client.post('/api/v1/auth/login/', {
+                'email': 'step3_a@example.com',
+                'password': 'TestPassword123!'
+            }, format='json', REMOTE_ADDR='192.168.1.100')
+            self.assertIn(lockout_res.status_code, [403, 429])
+
+            # 3. Successful login from another IP/user under restricted role
+            success_res = client.post('/api/v1/auth/login/', {
+                'email': 'step3_b@example.com',
+                'password': 'TestPassword123!'
+            }, format='json', REMOTE_ADDR='192.168.1.200')
+            self.assertEqual(success_res.status_code, 200)
+            self.assertIn('tokens', success_res.data.get('data', {}))
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("RESET ROLE;")
 
     def test_login_refresh_logout_with_axes_under_nutriplatform_app(self):
         """
