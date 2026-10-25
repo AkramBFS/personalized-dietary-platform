@@ -1,6 +1,12 @@
 #!/bin/sh
 set -e
 
+if [ "$1" = "python" ] && [ "$2" = "manage.py" ] && [ "$3" = "run_ai_worker" ]; then
+    echo "Running NutriPlatform boot checks for worker (tag: nutriplatform)..."
+    python manage.py check -t nutriplatform --database default
+    exec "$@"
+fi
+
 if [ "$#" -gt 0 ]; then
     exec "$@"
 fi
