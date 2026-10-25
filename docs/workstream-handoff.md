@@ -183,6 +183,11 @@ Executed in `backend/nutriplatform/entrypoint.sh` prior to launching `gunicorn` 
      ```bash
      NEW_APP_DB_PASSWORD="<strong-random-password>" ./scripts/rotate_db_role_password.sh
      ```
+   - **Deployment Order for Password Rotation**:
+     1. **Generate new password**: Create a strong random password (`python -c "import secrets; print(secrets.token_urlsafe(32))"`).
+     2. **ALTER ROLE in PostgreSQL**: Run `scripts/rotate_db_role_password.sh` (or `scripts/rotate_db_role_password.ps1`) as database owner (`postgres`). The script executes `ALTER ROLE nutriplatform_app WITH PASSWORD ...` and verifies connection as `nutriplatform_app`.
+     3. **Update Secrets Store / `.env`**: Update `DB_PASSWORD` in the secrets store or backend `.env`.
+     4. **Restart Services**: Restart `backend` and `worker` to pick up the updated database credentials.
    - Update `DB_PASSWORD` in `.env` when switching `DB_USER=nutriplatform_app` in Release 4.
 2. **Field Encryption Keys (`MultiFernet` Zero-Downtime Rotation)**:
    - Generate a new Fernet key: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.

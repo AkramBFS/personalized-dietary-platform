@@ -4,15 +4,15 @@ services:
     container_name: nutriplatform_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-nutriplatform_db}
-      POSTGRES_USER: ${POSTGRES_USER:-nutriplatform_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:-nutriplatform_db}
+      POSTGRES_USER: ${DB_MIGRATION_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_MIGRATION_PASSWORD:?Set DB_MIGRATION_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
       - backend_net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nutriplatform_user} -d ${POSTGRES_DB:-nutriplatform_db}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_MIGRATION_USER:-postgres} -d ${DB_NAME:-nutriplatform_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -38,9 +38,9 @@ services:
     container_name: nutriplatform_migrate
     command: python manage.py migrate --noinput
     environment:
-      DB_NAME: ${POSTGRES_DB:-nutriplatform_db}
-      DB_USER: ${POSTGRES_USER:-nutriplatform_user}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DB_NAME: ${DB_NAME:-nutriplatform_db}
+      DB_USER: ${DB_MIGRATION_USER:-postgres}
+      DB_PASSWORD: ${DB_MIGRATION_PASSWORD:?Set DB_MIGRATION_PASSWORD in .env}
       DB_HOST: postgres
       DB_PORT: 5432
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
@@ -66,9 +66,9 @@ services:
     container_name: nutriplatform_backend
     restart: unless-stopped
     environment:
-      DB_NAME: ${POSTGRES_DB:-nutriplatform_db}
-      DB_USER: ${DB_USER:-${POSTGRES_USER:-nutriplatform_user}}
-      DB_PASSWORD: ${DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      DB_NAME: ${DB_NAME:-nutriplatform_db}
+      DB_USER: ${DB_USER:-nutriplatform_app}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       DB_HOST: postgres
       DB_PORT: 5432
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
@@ -82,7 +82,7 @@ services:
       SECURE_SSL_REDIRECT: ${SECURE_SSL_REDIRECT:-False}
       SECURE_HSTS_SECONDS: ${SECURE_HSTS_SECONDS:-0}
       COOKIE_SECURE: ${COOKIE_SECURE:-False}
-      DB_REQUIRE_RESTRICTED_ROLE: ${DB_REQUIRE_RESTRICTED_ROLE:-False}
+      DB_REQUIRE_RESTRICTED_ROLE: ${DB_REQUIRE_RESTRICTED_ROLE:-True}
       ALLOW_SUPERUSER_DB_ROLE: ${ALLOW_SUPERUSER_DB_ROLE:-False}
       REDIS_URL: redis://redis:6379
       AI_SERVICE_URL: http://ai-service:8001
@@ -131,13 +131,15 @@ services:
     restart: unless-stopped
     command: python manage.py run_ai_worker --concurrency 1
     environment:
-      DB_NAME: ${POSTGRES_DB:-nutriplatform_db}
-      DB_USER: ${DB_USER:-${POSTGRES_USER:-nutriplatform_user}}
-      DB_PASSWORD: ${DB_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}
+      DB_NAME: ${DB_NAME:-nutriplatform_db}
+      DB_USER: ${DB_USER:-nutriplatform_app}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
       DB_HOST: postgres
       DB_PORT: 5432
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
       DEBUG: "False"
+      DB_REQUIRE_RESTRICTED_ROLE: ${DB_REQUIRE_RESTRICTED_ROLE:-True}
+      ALLOW_SUPERUSER_DB_ROLE: ${ALLOW_SUPERUSER_DB_ROLE:-False}
       REDIS_URL: redis://redis:6379
       AI_SERVICE_URL: http://ai-service:8001
       AI_SERVICE_SECRET_KEY: ${AI_SERVICE_SECRET_KEY:?Set AI_SERVICE_SECRET_KEY in .env}
