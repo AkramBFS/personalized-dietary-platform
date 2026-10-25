@@ -53,7 +53,7 @@ describe("Phase 5: Transport, Session & Bot Hardening", () => {
 
       const result = await verifyTurnstileToken("valid_token", "127.0.0.1");
       expect(result.success).toBe(false);
-      expect(result.error).toContain("evil-phishing.com");
+      expect(result.error).toMatch(/security verification failed/i);
     });
   });
 

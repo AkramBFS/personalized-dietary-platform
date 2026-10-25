@@ -112,14 +112,21 @@ describe("auth utility", () => {
         "http://evil.com/marketplace",
         "javascript:alert(1)",
         "JAVASCRIPT:alert(1)",
+        "JaVaScRiPt:alert(1)",
         "data:text/html,<script>alert(1)</script>",
         "/\\evil.com",
+        "/\\/evil.com",
+        "/\t/evil.com",
+        "/\n/evil.com",
         "/%2f/evil.com",
         "/%2fevil.com",
         "%2F%2Fevil.com",
         "/%5cevil.com",
         "/%252f/evil.com",
+        "%252f%252fevil.com",
         "   //evil.com",
+        "   /\\evil.com",
+        "   /\t/evil.com",
         "",
         null,
         undefined,
@@ -128,6 +135,12 @@ describe("auth utility", () => {
       for (const bad of maliciousInputs) {
         expect(sanitizeNextPath(bad, "/client")).toBe("/client");
       }
+    });
+
+    it("allows valid paths with leading whitespace by trimming and validating decoded value", () => {
+      expect(sanitizeNextPath("   /marketplace/plans   ", "/client")).toBe(
+        "/marketplace/plans"
+      );
     });
   });
 });

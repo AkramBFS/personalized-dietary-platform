@@ -128,4 +128,26 @@ describe("A2: getUserFacingErrorMessage central error mapper", () => {
       expect(result.length).toBeGreaterThan(10);
     }
   });
+
+  it("handles both {error, code} and {status, message, code} payload shapes", () => {
+    // Shape 1: { error, code }
+    expect(
+      getUserFacingErrorMessage({
+        response: {
+          status: 400,
+          data: { error: "Specific safe user error", code: "INVALID_FIELD" },
+        },
+      })
+    ).toBe("Specific safe user error");
+
+    // Shape 2: { status, message, code }
+    expect(
+      getUserFacingErrorMessage({
+        response: {
+          status: 400,
+          data: { status: "error", message: "Another safe user error", code: "INVALID_INPUT" },
+        },
+      })
+    ).toBe("Another safe user error");
+  });
 });
