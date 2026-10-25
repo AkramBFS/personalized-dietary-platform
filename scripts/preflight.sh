@@ -115,13 +115,52 @@ if pwd_len == 0:
     print("[FAIL] Bootstrap password guard: empty password (len=0) - failing closed!")
     sys.exit(1)
 
+# Check role exists
+role_exists = False
+try:
+    admin_u = be.get("DB_MIGRATION_USER") or be.get("DB_USER", "postgres")
+    admin_p = be.get("DB_MIGRATION_PASSWORD") or be.get("DB_PASSWORD", "")
+    admin_conn = psycopg2.connect(dbname=db, user=admin_u, password=admin_p, host=host, port=port)
+    with admin_conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s;", ["nutriplatform_app"])
+        role_exists = bool(cur.fetchone())
+    admin_conn.close()
+except Exception:
+    role_exists = True
+
 try:
     conn = psycopg2.connect(dbname=db, user="nutriplatform_app", password=pwd, host=host, port=port)
     conn.close()
     print(f"[FAIL] Security alert: nutriplatform_app accessible using bootstrap password (len={pwd_len})!")
     sys.exit(1)
-except Exception:
-    print(f"[PASS] Bootstrap password guard: migration 0006 default password (len={pwd_len}) rejected")
+except psycopg2.OperationalError as exc:
+    msg = str(exc)
+    sqlstate = getattr(exc, "pgcode", None) or ("28P01" if "password authentication failed" in msg else None)
+    if not role_exists:
+        print(f"[FAIL] Bootstrap password guard: Role nutriplatform_app does not exist in database!")
+        sys.exit(1)
+    elif sqlstate == "28P01" or "password authentication failed" in msg:
+        print(f"[PASS] Bootstrap password guard: migration 0006 default password (len={pwd_len}) rejected with SQLSTATE 28P01 (password authentication failed)")
+    else:
+        print(f"[FAIL] Bootstrap password guard: expected SQLSTATE 28P01 rejection, got {sqlstate}: {msg.splitlines()[0]}")
+        sys.exit(1)
+except Exception as exc:
+    print(f"[FAIL] Bootstrap password guard: unexpected error: {exc}")
+    sys.exit(1)
+
+# Positive control
+db_user = be.get("DB_USER", "")
+runtime_app_pwd = be.get("DB_PASSWORD", "") if db_user == "nutriplatform_app" else be.get("DB_APP_PASSWORD", "")
+if runtime_app_pwd:
+    try:
+        conn = psycopg2.connect(dbname=db, user="nutriplatform_app", password=runtime_app_pwd, host=host, port=port)
+        conn.close()
+        print(f"[PASS] Positive control: nutriplatform_app successfully authenticated with runtime password (len={len(runtime_app_pwd)})")
+    except Exception as exc:
+        print(f"[FAIL] Positive control: nutriplatform_app failed to authenticate with runtime password: {exc}")
+        sys.exit(1)
+else:
+    print("[INFO] Positive control: DB_USER is postgres; staged for runtime switch to nutriplatform_app")
 PY
 
 # 5. Check current DB role and enforce DB_REQUIRE_RESTRICTED_ROLE gate

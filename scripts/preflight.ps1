@@ -180,25 +180,79 @@ if not pwd:
 
 pwd_len = len(pwd)
 if pwd_len == 0:
-    print(json.dumps({'status': 'FAIL_CLOSED', 'len': 0, 'reason': 'Bootstrap password empty or could not be extracted'}))
+    print(json.dumps({'bootstrap': {'status': 'FAIL_CLOSED', 'len': 0, 'reason': 'Bootstrap password empty or could not be extracted'}}))
     sys.exit(0)
 
+# 1. Verify that nutriplatform_app role exists in pg_roles using admin/current role
+role_exists = False
+try:
+    admin_u = be.get('DB_MIGRATION_USER') or be.get('DB_USER', 'postgres')
+    admin_p = be.get('DB_MIGRATION_PASSWORD') or be.get('DB_PASSWORD', '')
+    admin_conn = psycopg2.connect(dbname=db, user=admin_u, password=admin_p, host=host, port=port)
+    with admin_conn.cursor() as cur:
+        cur.execute('SELECT 1 FROM pg_roles WHERE rolname = %s;', ['nutriplatform_app'])
+        role_exists = bool(cur.fetchone())
+    admin_conn.close()
+except Exception:
+    role_exists = True  # fallback if admin query fails
+
+bootstrap_result = {}
 try:
     conn = psycopg2.connect(dbname=db, user='nutriplatform_app', password=pwd, host=host, port=port)
     conn.close()
-    print(json.dumps({'status': 'ACCEPTED', 'len': pwd_len}))
-except Exception:
-    print(json.dumps({'status': 'REJECTED', 'len': pwd_len}))
+    bootstrap_result = {'status': 'ACCEPTED', 'len': pwd_len}
+except psycopg2.OperationalError as exc:
+    msg = str(exc)
+    sqlstate = getattr(exc, 'pgcode', None) or ('28P01' if 'password authentication failed' in msg else None)
+    if not role_exists:
+        bootstrap_result = {'status': 'ROLE_MISSING', 'len': pwd_len, 'err': 'Role nutriplatform_app does not exist in database'}
+    elif sqlstate == '28P01' or 'password authentication failed' in msg:
+        bootstrap_result = {'status': 'REJECTED_28P01', 'len': pwd_len, 'sqlstate': '28P01'}
+    else:
+        bootstrap_result = {'status': 'CONN_ERROR', 'len': pwd_len, 'sqlstate': sqlstate, 'err': msg.splitlines()[0]}
+except Exception as exc:
+    bootstrap_result = {'status': 'CONN_ERROR', 'len': pwd_len, 'sqlstate': None, 'err': str(exc).splitlines()[0]}
+
+# Positive control check
+positive_result = {}
+db_user = be.get('DB_USER', '')
+runtime_app_pwd = be.get('DB_PASSWORD', '') if db_user == 'nutriplatform_app' else be.get('DB_APP_PASSWORD', '')
+if runtime_app_pwd:
+    try:
+        conn = psycopg2.connect(dbname=db, user='nutriplatform_app', password=runtime_app_pwd, host=host, port=port)
+        conn.close()
+        positive_result = {'status': 'PASS', 'len': len(runtime_app_pwd)}
+    except Exception as exc:
+        positive_result = {'status': 'FAIL', 'len': len(runtime_app_pwd), 'err': str(exc).splitlines()[0]}
+else:
+    positive_result = {'status': 'STAGED', 'reason': 'DB_USER is postgres; staged for runtime switch to nutriplatform_app'}
+
+print(json.dumps({'bootstrap': bootstrap_result, 'positive': positive_result}))
 " | ConvertFrom-Json
 
-if ($bootstrapCheck.status -eq "REJECTED") {
-    Write-Host "[PASS] Bootstrap password guard: migration 0006 default password (len=$($bootstrapCheck.len)) rejected" -ForegroundColor Green
-} elseif ($bootstrapCheck.status -eq "FAIL_CLOSED") {
-    Write-Host "[FAIL] Bootstrap password guard: empty password (len=0) - failing closed: $($bootstrapCheck.reason)" -ForegroundColor Red
+if ($bootstrapCheck.bootstrap.status -eq "REJECTED_28P01") {
+    Write-Host "[PASS] Bootstrap password guard: migration 0006 default password (len=$($bootstrapCheck.bootstrap.len)) rejected with SQLSTATE 28P01 (password authentication failed)" -ForegroundColor Green
+} elseif ($bootstrapCheck.bootstrap.status -eq "FAIL_CLOSED") {
+    Write-Host "[FAIL] Bootstrap password guard: empty password (len=0) - failing closed: $($bootstrapCheck.bootstrap.reason)" -ForegroundColor Red
+    $failures++
+} elseif ($bootstrapCheck.bootstrap.status -eq "ROLE_MISSING") {
+    Write-Host "[FAIL] Bootstrap password guard: $($bootstrapCheck.bootstrap.err)" -ForegroundColor Red
+    $failures++
+} elseif ($bootstrapCheck.bootstrap.status -eq "CONN_ERROR") {
+    Write-Host "[FAIL] Bootstrap password guard: expected SQLSTATE 28P01 rejection, got $($bootstrapCheck.bootstrap.sqlstate): $($bootstrapCheck.bootstrap.err)" -ForegroundColor Red
     $failures++
 } else {
-    Write-Host "[FAIL] Security alert: nutriplatform_app accepted migration 0006 bootstrap password (len=$($bootstrapCheck.len))!" -ForegroundColor Red
+    Write-Host "[FAIL] Security alert: nutriplatform_app accepted migration 0006 bootstrap password (len=$($bootstrapCheck.bootstrap.len))!" -ForegroundColor Red
     $failures++
+}
+
+if ($bootstrapCheck.positive.status -eq "PASS") {
+    Write-Host "[PASS] Positive control: nutriplatform_app successfully authenticated with runtime password (len=$($bootstrapCheck.positive.len))" -ForegroundColor Green
+} elseif ($bootstrapCheck.positive.status -eq "FAIL") {
+    Write-Host "[FAIL] Positive control: nutriplatform_app failed to authenticate with runtime password: $($bootstrapCheck.positive.err)" -ForegroundColor Red
+    $failures++
+} else {
+    Write-Host "[INFO] Positive control: $($bootstrapCheck.positive.reason)" -ForegroundColor Cyan
 }
 
 # 6. Check current DB role (name, rolsuper, rolbypassrls, and DB_REQUIRE_RESTRICTED_ROLE gate)
