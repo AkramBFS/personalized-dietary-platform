@@ -55,6 +55,7 @@ export function FloatingChatbot() {
   // Sync from context when ctxMessages change (e.g. on mount from sessionStorage)
   useEffect(() => {
     if (!isTyping && !isLoading) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setMessages(contextToLocal(ctxMessages));
     }
   }, [ctxMessages, isTyping, isLoading]);

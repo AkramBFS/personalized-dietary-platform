@@ -14,7 +14,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Eye, Check, X, AlertCircle } from "lucide-react";
 import {
   getModerationPosts,
@@ -39,10 +38,10 @@ export default function AdminModerationPage() {
     try {
       const data = await getModerationPosts();
       setPosts(data);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Failed to load posts", err);
       setError("Failed to load posts. Please try again.");
-      toast.error("Failed to load posts.");
+      toast.error(getUserFacingErrorMessage(err, "Failed to load posts."));
     } finally {
       setLoading(false);
     }
@@ -68,7 +67,7 @@ export default function AdminModerationPage() {
       setIsModalOpen(false);
       setSelectedPost(null);
       toast.success("Post approved successfully.");
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to approve post", error);
       toast.error(getUserFacingErrorMessage(error, "Failed to approve post."));
     } finally {
@@ -86,7 +85,7 @@ export default function AdminModerationPage() {
       setIsModalOpen(false);
       setSelectedPost(null);
       toast.success("Post rejected.");
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to reject post", error);
       toast.error(getUserFacingErrorMessage(error, "Failed to reject post."));
     } finally {
@@ -102,7 +101,7 @@ export default function AdminModerationPage() {
       setIsModalOpen(false);
       setSelectedPost(null);
       toast.success("Post deleted successfully.");
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to delete post", error);
       toast.error(getUserFacingErrorMessage(error, "Failed to delete post."));
     } finally {
