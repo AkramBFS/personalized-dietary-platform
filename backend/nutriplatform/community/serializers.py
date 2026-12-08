@@ -23,12 +23,16 @@ class PostSerializer(serializers.ModelSerializer):
             'status', 'is_approved',
             'created_at', 'comments',
         ]
-        read_only_fields = ['id', 'status', 'is_approved', 'created_at']
+        read_only_fields = ['id', 'status', 'is_approved', 'created_at', 'image_url']
 
 
 class CreatePostSerializer(serializers.Serializer):
-    content = serializers.CharField()
+    content = serializers.CharField(min_length=1, max_length=5000)
     image   = serializers.ImageField(required=False)
+
+
+class CreateCommentSerializer(serializers.Serializer):
+    content = serializers.CharField(min_length=1, max_length=2000)
 
 
 class BlogSerializer(serializers.ModelSerializer):
@@ -36,5 +40,5 @@ class BlogSerializer(serializers.ModelSerializer):
 
     class Meta:
         model  = Blog
-        fields = ['id', 'admin_username', 'title', 'content', 'created_at']
+        fields = ['id', 'admin_username', 'title', 'content', 'category', 'created_at']
         read_only_fields = ['id', 'admin_username', 'created_at']

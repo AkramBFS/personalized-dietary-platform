@@ -76,8 +76,15 @@ web_modules/
 # Virtual env
 venv/
 .env
+.env.local
+.env.*.local
+*.env
 .env.*
 !.env.example
+!.env.*.example
+!*.env.example
+!*.example
+
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache
@@ -111,7 +118,21 @@ dist
 **/.vitepress/dist
 # Django
 db.sqlite3
-media/
+backend/nutriplatform/media/
+!frontend/src/app/api/backend/media/
+**/media_Audit_quarantine
+**/media_Audit_quarantine/
+**/media_audit_quarantine
+**/media_audit_quarantine/
+**/media_audit_mapping.json
+**/media_audit_mapping_*.json
+**/media_migration_mapping_*.json
+**/media_backup_*
+**/media_backup_*/
+**/media_quarantine_*
+**/media_quarantine_*/
+**/media_audit
+**/media_audit/
 
 # vitepress cache directory
 **/.vitepress/cache
@@ -163,3 +184,8 @@ ai-service/food_api/.kilo/
 /.kilo/
 **/.kilo/
 **/.kilo/**
+
+# Test tokens
+scripts/tokens.json
+tokens.json
+*.tokens.json

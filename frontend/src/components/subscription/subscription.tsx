@@ -16,10 +16,14 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
-import { createCheckoutSession } from "@/lib/api";
+import { useEffect, useMemo, useState } from "react";
+import {
+  createCheckoutSession,
+  extractCheckoutErrorMessage,
+} from "@/lib/api";
 import {
   buildPaymentUrl,
+  fetchSubscriptionPricing,
   getSubscriptionAmount,
   getSubscriptionCheckoutItemId,
   SubscriptionPlanType,
@@ -35,13 +39,21 @@ export default function SubscriptionPlans() {
   const router = useRouter();
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutPlan, setCheckoutPlan] = useState<SubscriptionPlanType | null>(null);
-  const prices = useMemo(
-    () => ({
-      monthly: getSubscriptionAmount("monthly"),
-      yearly: getSubscriptionAmount("yearly"),
-    }),
-    [],
-  );
+  const [prices, setPrices] = useState({
+    monthly: getSubscriptionAmount("monthly"),
+    yearly: getSubscriptionAmount("yearly"),
+  });
+
+  useEffect(() => {
+    void fetchSubscriptionPricing().then((fetched) => {
+      if (fetched) {
+        setPrices({
+          monthly: fetched.monthly,
+          yearly: fetched.yearly,
+        });
+      }
+    });
+  }, []);
 
   const startSubscriptionCheckout = async (planType: SubscriptionPlanType) => {
     try {
@@ -53,13 +65,11 @@ export default function SubscriptionPlans() {
       });
       router.push(buildPaymentUrl(session.checkout_id));
     } catch (checkoutIssue) {
-      console.error("Failed to create subscription checkout session", checkoutIssue);
-      router.push(
-        buildPaymentUrl({
-          type: "subscription",
-          planType,
-          amount: prices[planType],
-        }),
+      setCheckoutError(
+        extractCheckoutErrorMessage(
+          checkoutIssue,
+          "Failed to initialize subscription checkout. Please try again.",
+        ),
       );
     }
   };
@@ -69,7 +79,7 @@ export default function SubscriptionPlans() {
       id: "item-1",
       question: "Is my payment information secure?",
       answer:
-        "Absolutely. We use industry-standard 256-bit encryption and partner with top-tier payment processors like Stripe. Your credit card details are never stored on our servers, ensuring bank-level security for every transaction.",
+        "We use industry-standard 256-bit encryption and process payments through PCI-DSS Level 1 certified payment processors like Stripe. Your raw credit card details are tokenized client-side and never touch or reside on our servers, ensuring bank-level security for every transaction.",
     },
     {
       id: "item-2",

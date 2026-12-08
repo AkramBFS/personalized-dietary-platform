@@ -28,21 +28,28 @@ export function withAuthHeader(config: InternalAxiosRequestConfig): InternalAxio
   return config;
 }
 
+function getSecurityFlags(): string {
+  if (typeof window !== "undefined" && window.location.protocol === "https:") {
+    return "; SameSite=Lax; Secure";
+  }
+  return "; SameSite=Lax";
+}
+
 export function setAccessToken(token: string) {
   if (typeof document !== "undefined") {
-    document.cookie = `access_token=${token}; path=/; max-age=3600`;
+    document.cookie = `access_token=${token}; path=/; max-age=3600${getSecurityFlags()}`;
   }
 }
 
 export function setRefreshToken(token: string) {
   if (typeof document !== "undefined") {
-    document.cookie = `refresh_token=${token}; path=/; max-age=604800`; // 7 days
+    document.cookie = `refresh_token=${token}; path=/; max-age=604800${getSecurityFlags()}`; // 7 days
   }
 }
 
 export function setUserRoleCookie(role: string) {
   if (typeof document !== "undefined") {
-    document.cookie = `user_role=${role}; path=/; max-age=604800; SameSite=Lax`;
+    document.cookie = `user_role=${role}; path=/; max-age=604800${getSecurityFlags()}`;
   }
 }
 
@@ -72,13 +79,144 @@ export function getSessionUser(): SessionUser | null {
   return null;
 }
 
-export function clearAuthSession() {
+export async function clearAuthSession(callServerLogout: boolean = true) {
+  if (callServerLogout && typeof document !== "undefined") {
+    const refresh = getCookie("refresh_token");
+    if (refresh) {
+      try {
+        const rawUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1/";
+        const apiBase = rawUrl.endsWith("/") ? rawUrl : `${rawUrl}/`;
+        const access = getCookie("access_token");
+        await fetch(`${apiBase}auth/logout/`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            ...(access ? { Authorization: `Bearer ${access}` } : {}),
+          },
+          body: JSON.stringify({ refresh }),
+        });
+      } catch (err) {
+        console.error("Failed to revoke token on server:", err);
+      }
+    }
+
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+      });
+    } catch {
+      // Ignore BFF fetch error in tests
+    }
+  }
+
   if (typeof document !== "undefined") {
-    document.cookie = "access_token=; path=/; max-age=0";
-    document.cookie = "refresh_token=; path=/; max-age=0";
-    document.cookie = "user_role=; path=/; max-age=0";
+    const security = getSecurityFlags();
+    document.cookie = `access_token=; path=/; max-age=0${security}`;
+    document.cookie = `refresh_token=; path=/; max-age=0${security}`;
+    document.cookie = `user_role=; path=/; max-age=0${security}`;
   }
   if (typeof window !== "undefined") {
     window.localStorage.removeItem(SESSION_USER_KEY);
   }
+}
+
+
+function isSafeRelativeCandidate(value: string): boolean {
+  if (!value.startsWith("/")) return false;
+  if (value.startsWith("//") || value.startsWith("/\\")) return false;
+  if (value.includes("\\")) return false;
+  if (/[\x00-\x1f\x7f]/.test(value)) return false;
+
+  try {
+    const parsed = new URL(value, "http://localhost");
+    if (parsed.origin !== "http://localhost") return false;
+    if (!parsed.pathname.startsWith("/") || parsed.pathname.startsWith("//")) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Validates a `next` redirect parameter as a strict same-origin relative path.
+ * Rejects protocol-relative URLs (//evil.com), external URLs (https://evil.com),
+ * schemes (javascript:, data:), backslashes (/\evil.com), and percent-encoded bypasses.
+ */
+export function sanitizeNextPath(
+  nextParam: string | null | undefined,
+  fallback: string = "/"
+): string {
+  if (!nextParam || typeof nextParam !== "string") {
+    return fallback;
+  }
+
+  const trimmed = nextParam.trim();
+  if (!trimmed || !isSafeRelativeCandidate(trimmed)) {
+    return fallback;
+  }
+
+  let current = trimmed;
+  for (let i = 0; i < 3; i += 1) {
+    try {
+      const decoded = decodeURIComponent(current);
+      if (!isSafeRelativeCandidate(decoded)) {
+        return fallback;
+      }
+      if (decoded === current) {
+        break;
+      }
+      current = decoded;
+    } catch {
+      return fallback;
+    }
+  }
+
+  return trimmed;
+}
+
+export function buildLoginRedirectUrl(currentPathWithSearch?: string): string {
+  const raw =
+    currentPathWithSearch ??
+    (typeof window !== "undefined"
+      ? `${window.location.pathname}${window.location.search}`
+      : "");
+  const safe = sanitizeNextPath(raw, "");
+  if (!safe || safe === "/" || safe.startsWith("/login")) {
+    return "/login";
+  }
+  return `/login?next=${encodeURIComponent(safe)}`;
+}
+
+export function isAuthRequiredError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const errObj = error as {
+    status?: number;
+    code?: string;
+    message?: string;
+    response?: {
+      status?: number;
+      data?: { code?: string; error_code?: string; message?: string };
+    };
+  };
+  const status = errObj.response?.status ?? errObj.status;
+  const code =
+    errObj.response?.data?.code ??
+    errObj.response?.data?.error_code ??
+    errObj.code;
+  if (status === 401 || code === "AUTH_REQUIRED" || code === "UNAUTHORIZED") {
+    return true;
+  }
+  const msg = errObj.response?.data?.message ?? errObj.message ?? "";
+  if (/no refresh token available/i.test(String(msg))) {
+    return true;
+  }
+  return false;
 }

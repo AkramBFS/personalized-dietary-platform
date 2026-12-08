@@ -19,6 +19,7 @@ import { format, addDays, isSameDay, startOfDay } from "date-fns";
 import { cn } from "@/lib/utils";
 import {
   createCheckoutSession,
+  extractCheckoutErrorMessage,
   getNutritionistAvailability,
   getNutritionistProfile,
   MarketplaceNutritionistProfile,
@@ -26,7 +27,6 @@ import {
 } from "@/lib/api";
 import { buildPaymentUrl } from "@/lib/payment";
 import NutritionistProfileModal from "./NutritionistProfileModal";
-import { getLocalNutritionistAverage, mergeRating } from "@/lib/localRatings";
 
 interface TimeSlot {
   start_time: string;
@@ -289,24 +289,13 @@ export default function ScheduleConsultation({
 
         router.push(buildPaymentUrl(session.checkout_id));
       } catch (checkoutIssue) {
-        console.error(
-          "Failed to create consultation checkout session",
-          checkoutIssue,
+        setCheckoutError(
+          extractCheckoutErrorMessage(
+            checkoutIssue,
+            "Failed to create checkout session. Please try again.",
+          ),
         );
-        const totalPrice =
-          (nutritionist.consultation_price ?? 0) +
-          (consultationType === "plan_included" ? 50 : 0);
-        router.push(
-          buildPaymentUrl({
-            type: "consultation",
-            nutritionistId: Number(nutritionist.id),
-            appointmentDate: format(selectedDate, "yyyy-MM-dd"),
-            startTime: selectedSlot.start_time,
-            endTime: selectedSlot.end_time,
-            consultationType,
-            amount: totalPrice,
-          }),
-        );
+        setIsRedirectingToPayment(false);
       }
     };
 
@@ -332,6 +321,11 @@ export default function ScheduleConsultation({
                 alt={currentNutritionist.name}
                 className="w-full h-full object-cover"
                 src={currentNutritionist.profile_image}
+                onError={(e) => {
+                  const target = e.currentTarget as HTMLImageElement;
+                  target.onerror = null;
+                  target.src = "/placeholder-avatar.png";
+                }}
               />
             </div>
             <div className="flex flex-col w-full">
@@ -345,13 +339,7 @@ export default function ScheduleConsultation({
                       {currentNutritionist.specialization}
                     </p>
                     {(() => {
-                      const localAvg = getLocalNutritionistAverage(
-                        Number(currentNutritionist.id),
-                      );
-                      const finalRating = mergeRating(
-                        currentNutritionist.rating,
-                        localAvg,
-                      );
+                      const finalRating = Number(currentNutritionist.rating ?? 0);
                       return (
                         <div className="flex items-center gap-1 text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-full">
                           <Star className="w-3.5 h-3.5 fill-amber-500" />

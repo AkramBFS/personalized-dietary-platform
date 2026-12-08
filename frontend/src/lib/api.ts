@@ -1,7 +1,18 @@
 import axios from "axios";
-import { getCookie, withAuthHeader } from "./auth";
+import { buildLoginRedirectUrl, isAuthRequiredError, withAuthHeader } from "./auth";
+import {
+  getUserFacingErrorMessage,
+  PAYMENTS_UNAVAILABLE_MESSAGE,
+} from "./errorMessages";
+import { isPublicPageRoute } from "@/proxy";
 
-export const API_BASE_URL = "http://127.0.0.1:8000/api/v1/";
+export { getUserFacingErrorMessage, PAYMENTS_UNAVAILABLE_MESSAGE };
+
+const isBrowser = typeof window !== "undefined";
+const rawUrl = isBrowser
+  ? "/api/backend/"
+  : (process.env.INTERNAL_DJANGO_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1/").replace(/\/?$/, "/");
+export const API_BASE_URL = rawUrl.endsWith("/") ? rawUrl : `${rawUrl}/`;
 
 export interface ApiEnvelope<T> {
   status: "success" | "error";
@@ -18,31 +29,58 @@ export function unwrapResponse<T>(payload: ApiEnvelope<T> | T): T {
 
 export function resolveApiUrl(url?: string | null): string | undefined {
   if (!url) return undefined;
-  if (/^(blob:|data:|https?:\/\/)/i.test(url)) return url;
+  if (/^(blob:|data:)/i.test(url)) return url;
 
-  const apiUrl = new URL(API_BASE_URL);
-  const origin = `${apiUrl.protocol}//${apiUrl.host}`;
-  
-  // Ensure we have /media/ prefix for relative paths if it's not already there
-  let normalizedPath = url.replace(/^\/+/, "");
-  if (!normalizedPath.startsWith("media/")) {
-    normalizedPath = `media/${normalizedPath}`;
+  if (url.startsWith("/api/backend/media/")) {
+    return url;
   }
-  
-  return new URL(normalizedPath, `${origin}/`).toString();
+
+  if (/^https?:\/\//i.test(url)) {
+    try {
+      const parsed = new URL(url);
+      if (
+        (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") &&
+        parsed.pathname.includes("/media/")
+      ) {
+        const mediaIndex = parsed.pathname.indexOf("/media/");
+        const rel = parsed.pathname.substring(mediaIndex + "/media/".length);
+        return `/api/backend/media/${rel.replace(/^\/+/, "")}`;
+      }
+    } catch {
+      // ignore
+    }
+    return url;
+  }
+
+  let normalizedPath = url.replace(/^\/+/, "");
+  if (normalizedPath.startsWith("media/")) {
+    normalizedPath = normalizedPath.slice("media/".length);
+  }
+
+  return `/api/backend/media/${normalizedPath}`;
 }
 
 const api = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
   headers: {
     "Content-Type": "application/json",
+    "X-Requested-With": "XMLHttpRequest",
   },
 });
 
-// Request Interceptor to add access token
-api.interceptors.request.use(withAuthHeader, (error) => Promise.reject(error));
+// Request Interceptor to enforce X-Requested-With and add auth header if available
+api.interceptors.request.use(
+  (config) => {
+    if (config.headers) {
+      config.headers["X-Requested-With"] = "XMLHttpRequest";
+    }
+    return withAuthHeader(config);
+  },
+  (error) => Promise.reject(error)
+);
 
-// Response Interceptor for handling token refresh
+// Response Interceptor for handling token refresh via BFF
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -53,31 +91,44 @@ api.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        const refreshToken = getCookie("refresh_token");
-        if (!refreshToken) {
-          throw new Error("No refresh token available");
-        }
+        // Trigger token refresh through BFF
+        await axios.post(
+          "/api/auth/refresh",
+          {},
+          {
+            withCredentials: true,
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+          }
+        );
 
-        // Call the refresh endpoint directly to avoid looping
-        const response = await axios.post(`${API_BASE_URL}auth/token/refresh/`, {
-          refresh: refreshToken
-        });
-
-        const newAccessToken = response.data.access;
-        // Optionally update the client-side cookie if it's not httpOnly
-        if (typeof document !== "undefined") {
-          document.cookie = `access_token=${newAccessToken}; path=/; max-age=3600`;
-        }
-
-        // Retry the original request with the new token
-        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+        // Retry original request with same-origin credentials
         return api(originalRequest);
-      } catch (refreshError) {
-        // If refresh fails, redirect to login
-        if (typeof window !== "undefined") {
-          window.location.href = "/login";
+      } catch {
+        // If refresh fails on a protected route, redirect to login
+        if (
+          typeof window !== "undefined" &&
+          !isPublicPageRoute(window.location.pathname)
+        ) {
+          window.location.href = buildLoginRedirectUrl(
+            `${window.location.pathname}${window.location.search}`,
+          );
         }
-        return Promise.reject(refreshError);
+        const authError = Object.assign(
+          new Error("Please log in to continue."),
+          {
+            status: 401,
+            code: "AUTH_REQUIRED",
+            response: {
+              status: 401,
+              data: {
+                status: "error",
+                code: "AUTH_REQUIRED",
+                message: "Please log in to continue.",
+              },
+            },
+          },
+        );
+        return Promise.reject(authError);
       }
     }
 
@@ -210,10 +261,15 @@ export interface CheckoutSessionCreateResult {
 }
 
 export interface CheckoutSessionSummary {
+  checkout_id?: string;
+  client_secret?: string | null;
+  publishable_key?: string;
   type: "MEAL_PLAN" | "CONSULTATION" | "SUBSCRIPTION";
   type_label: string;
   price: number;
   currency: string;
+  expires_at?: string;
+  status?: string;
   details: Record<string, unknown>;
 }
 
@@ -262,6 +318,37 @@ export const getNutritionistAvailability = async (id: string, date: string) => {
   return unwrapResponse(response.data);
 };
 
+export function extractCheckoutErrorMessage(
+  error: unknown,
+  fallbackMessage = "Failed to create checkout session. Please try again.",
+): string {
+  if (error && typeof error === "object") {
+    const maybeAxios = error as {
+      status?: number;
+      code?: string;
+      message?: string;
+      response?: {
+        status?: number;
+        data?: {
+          code?: string;
+          error_code?: string;
+          message?: string;
+          detail?: string;
+        };
+      };
+    };
+    const status = maybeAxios.response?.status ?? maybeAxios.status;
+    const code =
+      maybeAxios.response?.data?.code ??
+      maybeAxios.response?.data?.error_code ??
+      maybeAxios.code;
+    if (status === 503 || code === "PAYMENTS_UNAVAILABLE") {
+      return PAYMENTS_UNAVAILABLE_MESSAGE;
+    }
+  }
+  return getUserFacingErrorMessage(error, fallbackMessage);
+}
+
 /**
  * POST /checkout/create/
  * Create a backend-owned checkout session.
@@ -269,11 +356,40 @@ export const getNutritionistAvailability = async (id: string, date: string) => {
 export const createCheckoutSession = async (
   payload: CheckoutSessionCreatePayload,
 ): Promise<CheckoutSessionCreateResult> => {
-  const response = await api.post<ApiEnvelope<CheckoutSessionCreateResult> | CheckoutSessionCreateResult>(
-    "checkout/create/",
-    payload,
-  );
-  return unwrapResponse(response.data);
+  try {
+    const response = await api.post<ApiEnvelope<CheckoutSessionCreateResult> | CheckoutSessionCreateResult>(
+      "checkout/create/",
+      payload,
+    );
+    return unwrapResponse(response.data);
+  } catch (error) {
+    const message = extractCheckoutErrorMessage(
+      error,
+      "Failed to create checkout session. Please try again.",
+    );
+    const normalizedError = new Error(message) as Error & {
+      status?: number;
+      code?: string;
+    };
+    if (error && typeof error === "object") {
+      const maybeAxios = error as {
+        status?: number;
+        code?: string;
+        response?: { status?: number; data?: { code?: string } };
+      };
+      const status = maybeAxios.response?.status ?? maybeAxios.status;
+      normalizedError.status = status;
+      normalizedError.code =
+        maybeAxios.response?.data?.code ??
+        maybeAxios.code ??
+        (status === 503
+          ? "PAYMENTS_UNAVAILABLE"
+          : status === 401 || isAuthRequiredError(error)
+            ? "AUTH_REQUIRED"
+            : undefined);
+    }
+    throw normalizedError;
+  }
 };
 
 /**
@@ -293,7 +409,12 @@ export const getCheckoutSession = async (checkoutId: string): Promise<CheckoutSe
  */
 export const confirmCheckoutSession = async (
   checkoutId: string,
-  payload: Record<string, unknown> & { transaction_number: string },
+  payload: Record<string, unknown> & {
+    transaction_number?: string;
+    payment_method_id?: string;
+    payment_intent_id?: string;
+    token?: string;
+  },
 ) => {
   const response = await api.post(`checkout/${checkoutId}/confirm/`, payload);
   return unwrapResponse(response.data);
@@ -461,6 +582,7 @@ export interface BlogPost {
   admin_username: string;
   title: string;
   content: string;
+  category?: string;
   created_at: string;
 }
 

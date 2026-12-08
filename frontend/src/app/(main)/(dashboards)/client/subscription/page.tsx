@@ -24,7 +24,10 @@ import {
   ClientSubscriptionStatus,
   getClientSubscriptionStatus,
 } from "@/lib/client";
-import { createCheckoutSession } from "@/lib/api";
+import {
+  createCheckoutSession,
+  extractCheckoutErrorMessage,
+} from "@/lib/api";
 import {
   buildPaymentUrl,
   getSubscriptionAmount,
@@ -122,6 +125,7 @@ export default function SubscriptionPage() {
 
   const confirmPurchase = async () => {
     setIsProcessing(true);
+    setError(null);
     try {
       const session = await createCheckoutSession({
         item_type: "SUBSCRIPTION",
@@ -130,18 +134,12 @@ export default function SubscriptionPage() {
       setShowPaymentModal(false);
       router.push(buildPaymentUrl(session.checkout_id));
     } catch (err) {
-      console.error("Checkout creation failed", err);
-      toast.error(
-        "Checkout session was unavailable, so we switched to the standard payment flow.",
+      const message = extractCheckoutErrorMessage(
+        err,
+        "Failed to create checkout session. Please try again.",
       );
-      setShowPaymentModal(false);
-      router.push(
-        buildPaymentUrl({
-          type: "subscription",
-          planType: selectedPlan,
-          amount: prices[selectedPlan],
-        }),
-      );
+      setError(message);
+      toast.error(message);
     } finally {
       setIsProcessing(false);
     }

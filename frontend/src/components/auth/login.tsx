@@ -1,19 +1,17 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import { useTheme } from "next-themes";
 import { motion, AnimatePresence, Variants } from "framer-motion";
 import { Logo } from "../layout/logo";
 import { loginSchema } from "@/lib/constants";
-import api from "@/lib/api";
 import {
-  setAccessToken,
-  setRefreshToken,
+  sanitizeNextPath,
   setSessionUser,
-  setUserRoleCookie,
 } from "@/lib/auth";
+import { getUserFacingErrorMessage } from "@/lib/errorMessages";
 import { Eye, EyeOff, Home } from "lucide-react";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import Link from "next/link";
@@ -38,6 +36,18 @@ export default function LoginPage() {
   }, []);
 
   const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const rawNextParam =
+    searchParams?.get("next") ??
+    (typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("next")
+      : null);
+  const safeNextForRegister = sanitizeNextPath(rawNextParam, "");
+  const registerHref =
+    safeNextForRegister && safeNextForRegister !== "/"
+      ? `/register?next=${encodeURIComponent(safeNextForRegister)}`
+      : "/register";
 
   const animationSpeed = 0.8;
 
@@ -67,34 +77,50 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
-      const response = await api.post("/auth/login/", {
-        email: result.data.email,
-        password: result.data.password,
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({
+          email: result.data.email,
+          password: result.data.password,
+        }),
       });
 
-      const { data } = response.data;
-      const { tokens, user } = data;
+      const resData = await response.json();
+      if (!response.ok || resData.status === "error") {
+        const errorObj = new Error(resData.message || "Invalid credentials");
+        Object.assign(errorObj, { response: { status: response.status, data: resData } });
+        throw errorObj;
+      }
 
-      setAccessToken(tokens.access);
-      setRefreshToken(tokens.refresh);
+      const user = resData.data.user;
+
       setSessionUser({
         id: user.id,
         role: user.role,
         username: user.username,
         email: user.email,
       });
-      setUserRoleCookie(user.role);
 
-      if (user.role === "client") {
-        router.push("/client");
-      } else if (user.role === "nutritionist") {
-        router.push("/nutritionist");
-      } else if (user.role === "high_admin") {
-        router.push("/admin");
-      } else {
+      const roleDashboard =
+        user.role === "client"
+          ? "/client"
+          : user.role === "nutritionist"
+            ? "/nutritionist"
+            : user.role === "high_admin"
+              ? "/admin"
+              : null;
+
+      if (!roleDashboard) {
         toast.error(
           "We couldn't determine your dashboard. Please contact support.",
         );
+      } else {
+        const destination = sanitizeNextPath(rawNextParam, roleDashboard);
+        router.push(destination);
       }
     } catch (error: unknown) {
       console.error("Login failed", error);
@@ -131,10 +157,20 @@ export default function LoginPage() {
         );
       } else if (response?.status === 401) {
         setErrors({ email: "Invalid credentials" });
-      } else if (response?.data?.message) {
-        toast.error(String(response.data.message));
+      } else if (response?.status === 429) {
+        const lockoutMsg = getUserFacingErrorMessage(
+          error,
+          "Too many failed login attempts. Please try again later.",
+        );
+        setErrors({ email: lockoutMsg });
+        toast.error(lockoutMsg);
       } else {
-        toast.error("Login failed. Please check your details and try again.");
+        toast.error(
+          getUserFacingErrorMessage(
+            error,
+            "Login failed. Please check your details and try again.",
+          ),
+        );
       }
     } finally {
       setIsLoading(false);
@@ -350,7 +386,7 @@ export default function LoginPage() {
               >
                 Not onboard?{" "}
                 <Link
-                  href="/register"
+                  href={registerHref}
                   className="text-brand hover:text-brand/80 font-semibold underline underline-offset-4"
                 >
                   Sign up!

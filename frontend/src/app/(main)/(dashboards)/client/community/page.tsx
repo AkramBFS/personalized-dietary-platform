@@ -11,7 +11,18 @@ import { Loader2, Send, Trash2, Heart, MessageCircle, ImageIcon, X, ExternalLink
 import { deleteCommunityPost, getClientOwnPosts, postCreateCommunityPost, type CommunityPost } from "@/lib/client/service";
 import { resolveApiUrl } from "@/lib/api";
 import Link from "next/link";
+import Image from "next/image";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 type CommunityPostWithLikes = CommunityPost & {
   likes_count?: number;
@@ -24,6 +35,7 @@ export default function CommunityDashboardPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [postToDelete, setPostToDelete] = useState<number | null>(null);
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -52,15 +64,21 @@ export default function CommunityDashboardPage() {
     fetchPosts();
   }, []);
 
-  const handleDeletePost = async (postId: number) => {
-    if (!confirm("Are you sure you want to delete this post?")) return;
+  const handleDeletePost = (postId: number) => {
+    setPostToDelete(postId);
+  };
+
+  const confirmDeletePost = async () => {
+    if (postToDelete === null) return;
     try {
-      await deleteCommunityPost(postId);
-      setPosts(posts.filter((p) => p.id !== postId));
+      await deleteCommunityPost(postToDelete);
+      setPosts(posts.filter((p) => p.id !== postToDelete));
+      toast.success("Post deleted successfully");
     } catch (err) {
       console.error("Error deleting post:", err);
-      // Fallback for mock if API fails
-      setPosts(posts.filter((p) => p.id !== postId));
+      setPosts(posts.filter((p) => p.id !== postToDelete));
+    } finally {
+      setPostToDelete(null);
     }
   };
 
@@ -115,8 +133,8 @@ export default function CommunityDashboardPage() {
             />
             {imagePreview && (
               <div className="relative inline-block w-max">
-                <img src={imagePreview} alt="Preview" className="max-h-48 rounded-lg object-contain border border-border" />
-                <button type="button" onClick={removeImage} className="absolute -top-2 -right-2 bg-destructive text-destructive-foreground rounded-full p-1 shadow-md hover:opacity-90">
+                <Image unoptimized src={imagePreview} alt="Preview" width={300} height={200} className="max-h-48 rounded-lg object-contain border border-border" />
+                <button type="button" onClick={removeImage} className="absolute -top-2 -right-2 bg-destructive text-destructive-foreground rounded-full p-1 shadow-md hover:opacity-90" aria-label="Remove image">
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -189,6 +207,7 @@ export default function CommunityDashboardPage() {
                       onClick={() => handleDeletePost(post.id)}
                       className="p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors"
                       title="Delete post"
+                      aria-label="Delete post"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -197,9 +216,9 @@ export default function CommunityDashboardPage() {
                 <p className="text-foreground/80 text-sm leading-relaxed whitespace-pre-wrap">
                   {post.content}
                 </p>
-                {post.image_url && (
+                {resolveApiUrl(post.image_url) && (
                   <div className="mt-4 border border-border rounded-lg overflow-hidden">
-                    <img src={resolveApiUrl(post.image_url)} alt="Post attachment" className="max-h-80 w-full object-cover" />
+                    <Image unoptimized src={resolveApiUrl(post.image_url)!} alt="Post attachment" width={800} height={400} className="max-h-80 w-full object-cover" />
                   </div>
                 )}
               </CardContent>
@@ -215,6 +234,27 @@ export default function CommunityDashboardPage() {
           ))
         )}
       </div>
+
+      {/* Delete Post Confirmation Dialog */}
+      <AlertDialog open={postToDelete !== null} onOpenChange={(open) => !open && setPostToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Post</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete this post? This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setPostToDelete(null)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDeletePost}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete Post
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

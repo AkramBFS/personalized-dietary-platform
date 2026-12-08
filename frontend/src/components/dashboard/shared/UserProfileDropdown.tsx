@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { useRouter, usePathname } from "next/navigation";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,9 +26,18 @@ interface UserProfileDropdownProps {
 }
 
 export function UserProfileDropdown({ user, role }: UserProfileDropdownProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const isLanding = pathname === "/";
   const [isOpen, setIsOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const { setTheme, resolvedTheme } = useTheme();
+
+  const handleLogout = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    await clearAuthSession(true);
+    router.push("/login");
+  };
 
   // useEffect to avoid hydration mismatch
   React.useEffect(() => {
@@ -41,17 +51,17 @@ export function UserProfileDropdown({ user, role }: UserProfileDropdownProps) {
     <DropdownMenu onOpenChange={setIsOpen}>
       <DropdownMenuTrigger asChild>
         <button
-          className="flex items-center gap-3 p-1 pl-2 pr-3 rounded-full hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex h-12 items-center gap-2.5 rounded-full border border-border bg-card pl-1.5 pr-3.5 text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
           aria-label="User Profile Menu"
           aria-expanded={isOpen}
         >
-          <Avatar className="h-8 w-8">
+          <Avatar className="h-9 w-9">
             <AvatarImage src={user.avatarUrl} alt={user.username} />
-            <AvatarFallback className="bg-primary/15 text-primary font-semibold text-sm">
+            <AvatarFallback className="bg-primary text-primary-foreground font-bold text-sm">
               {initial}
             </AvatarFallback>
           </Avatar>
-          <span className="text-sm font-medium hidden sm:inline-block text-foreground">
+          <span className="text-sm md:text-[15px] font-semibold hidden sm:inline-block text-foreground">
             {user.username}
           </span>
           <ChevronDown
@@ -113,44 +123,47 @@ export function UserProfileDropdown({ user, role }: UserProfileDropdownProps) {
         </DropdownMenuItem>
         <DropdownMenuSeparator className="bg-border" />
 
-        {/* Theme Toggle */}
-        <DropdownMenuItem
-          className="cursor-pointer hover:bg-accent text-foreground hover:text-primary transition-colors py-2.5 group"
-          onClick={() => {
-            if (resolvedTheme === "light") setTheme("dark");
-            else if (resolvedTheme === "dark") setTheme("special");
-            else setTheme("light");
-          }}
-        >
-          {mounted && resolvedTheme === "light" && (
-            <>
-              <Moon className="mr-2 h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
-              <span>Dark Mode</span>
-            </>
-          )}
-          {mounted && resolvedTheme === "dark" && (
-            <>
-              <Palette className="mr-2 h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
-              <span>Special Mode</span>
-            </>
-          )}
-          {mounted && resolvedTheme === "special" && (
-            <>
-              <Sun className="mr-2 h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
-              <span>Light Mode</span>
-            </>
-          )}
-        </DropdownMenuItem>
-
-        <DropdownMenuSeparator className="bg-border" />
+        {/* Theme Toggle (Hidden on landing page) */}
+        {!isLanding && (
+          <>
+            <DropdownMenuItem
+              className="cursor-pointer hover:bg-accent text-foreground hover:text-primary transition-colors py-2.5 group"
+              onClick={() => {
+                if (resolvedTheme === "light") setTheme("dark");
+                else if (resolvedTheme === "dark") setTheme("special");
+                else setTheme("light");
+              }}
+            >
+              {mounted && resolvedTheme === "light" && (
+                <>
+                  <Moon className="mr-2 h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
+                  <span>Dark Mode</span>
+                </>
+              )}
+              {mounted && resolvedTheme === "dark" && (
+                <>
+                  <Palette className="mr-2 h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
+                  <span>Special Mode</span>
+                </>
+              )}
+              {mounted && resolvedTheme === "special" && (
+                <>
+                  <Sun className="mr-2 h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
+                  <span>Light Mode</span>
+                </>
+              )}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator className="bg-border" />
+          </>
+        )}
         <DropdownMenuItem
           asChild
           className="cursor-pointer text-destructive hover:bg-destructive/10 focus:bg-destructive/10 py-2.5"
         >
-          <Link href="/login" onClick={clearAuthSession} className="flex items-center w-full">
+          <button type="button" onClick={handleLogout} className="flex items-center w-full text-left">
             <LogOut className="mr-2 h-4 w-4" />
             <span>Log out</span>
-          </Link>
+          </button>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

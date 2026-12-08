@@ -1,0 +1,30 @@
+# =============================================================================
+# NutriPlatform Ingress Reverse Proxy (Caddy 2)
+# =============================================================================
+# Modes (controlled via CADDY_SITE_ADDRESS in .env):
+# 1. Plain HTTP VM IP / Demo Mode (default):
+#      CADDY_SITE_ADDRESS=:80
+# 2. Automatic HTTPS Domain Mode (Let's Encrypt / ZeroSSL):
+#      CADDY_SITE_ADDRESS=nutriplatform.example.com
+#
+# Security guarantees:
+# - No `trusted_proxies` global option is configured, so Caddy treats all
+#   incoming connections as untrusted external peers.
+# - `header_up X-Forwarded-For {remote_host}` unconditionally overwrites any
+#   client-supplied X-Forwarded-For header with the direct TCP peer IP.
+# - `header_up -CF-Connecting-IP` strips any client-supplied Cloudflare IP header.
+# - `request_body { max_size 12MB }` enforces the 12 MB upload ceiling at the edge (10 MB file + multipart fields).
+# =============================================================================
+
+{$CADDY_SITE_ADDRESS::80} {
+	request_body {
+		max_size 12MB
+	}
+
+	reverse_proxy frontend:3000 {
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+		header_up -CF-Connecting-IP
+	}
+}

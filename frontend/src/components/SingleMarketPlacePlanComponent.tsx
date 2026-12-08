@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   createCheckoutSession,
+  extractCheckoutErrorMessage,
   getMarketplacePlanPreview,
   getNutritionistProfile,
   MarketplaceNutritionistProfile,
@@ -28,7 +29,7 @@ import {
   resolveApiUrl,
 } from "@/lib/api";
 import { buildPaymentUrl } from "@/lib/payment";
-import { getLocalPlanAverage, mergeRating } from "@/lib/localRatings";
+import { buildLoginRedirectUrl, isAuthRequiredError } from "@/lib/auth";
 
 interface PlanProps {
   slug: string;
@@ -81,6 +82,7 @@ export default function SingleMarketPlacePlanComponent({ slug }: PlanProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [requiresLoginPrompt, setRequiresLoginPrompt] = useState(false);
   const [isStartingCheckout, setIsStartingCheckout] = useState(false);
   const detailRequestIdRef = useRef(0);
 
@@ -178,28 +180,39 @@ export default function SingleMarketPlacePlanComponent({ slug }: PlanProps) {
     plan.specialization_name ||
     nutritionist?.specialization_name ||
     "Nutrition Specialist";
+  const currentPlanPath =
+    typeof window !== "undefined" &&
+    window.location.pathname &&
+    window.location.pathname !== "/"
+      ? `${window.location.pathname}${window.location.search}`
+      : `/marketplace/${slug}`;
+  const loginRedirectHref = buildLoginRedirectUrl(currentPlanPath);
+
   const handlePurchasePlan = async () => {
     if (isStartingCheckout) return;
 
     try {
       setIsStartingCheckout(true);
       setCheckoutError(null);
+      setRequiresLoginPrompt(false);
       const session = await createCheckoutSession({
         item_type: "MEAL_PLAN",
         item_id: plan.id,
       });
       router.push(buildPaymentUrl(session.checkout_id));
     } catch (checkoutIssue) {
-      console.error(
-        "Failed to create marketplace checkout session",
-        checkoutIssue,
-      );
-      router.push(
-        buildPaymentUrl({
-          type: "marketplace-plan",
-          planId: plan.id,
-        }),
-      );
+      if (isAuthRequiredError(checkoutIssue)) {
+        setRequiresLoginPrompt(true);
+        setCheckoutError(null);
+      } else {
+        setCheckoutError(
+          extractCheckoutErrorMessage(
+            checkoutIssue,
+            "Failed to initialize checkout. Please try again.",
+          ),
+        );
+      }
+      setIsStartingCheckout(false);
     }
   };
 
@@ -283,13 +296,29 @@ export default function SingleMarketPlacePlanComponent({ slug }: PlanProps) {
               </button>
             </div>
 
+            {requiresLoginPrompt ? (
+              <div
+                data-testid="login-to-purchase-prompt"
+                className="rounded-xl border border-brand/30 bg-brand/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <p className="text-sm font-medium text-foreground">
+                  Log in to purchase this plan
+                </p>
+                <Link
+                  href={loginRedirectHref}
+                  className="inline-flex items-center justify-center rounded-lg bg-brand px-4 py-2 text-xs font-bold uppercase tracking-wider text-brand-foreground hover:opacity-90 transition-opacity"
+                >
+                  Log in / Register
+                </Link>
+              </div>
+            ) : null}
+
             {checkoutError ? (
               <p className="text-sm text-destructive">{checkoutError}</p>
             ) : null}
 
             {(() => {
-              const localAvg = getLocalPlanAverage(plan.id);
-              const finalRating = mergeRating(plan.rating_avg, localAvg);
+              const finalRating = Number(plan.rating_avg ?? 0);
               return (
                 <div className="flex items-center gap-4 mt-4">
                   {renderStars(finalRating)}

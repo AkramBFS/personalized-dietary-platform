@@ -1,6 +1,6 @@
 from rest_framework.generics import ListAPIView
 from rest_framework.permissions import AllowAny
-from .models import Country, Goal, Specialization
+from .models import Country, Goal, Specialization, SubscriptionTierPricing
 from .serializers import CountrySerializer , GoalSerializer , SpecializationSerializer
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -79,10 +79,19 @@ class DietListView(APIView):
 
 
 
+from rest_framework.pagination import PageNumberPagination
+
 # ── User Management ────────────────────────────────────────────────────────────
+
+class AdminUserPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
 
 class AdminUserListView(APIView):
     permission_classes = [IsAuthenticated, IsAdmin]
+    pagination_class = AdminUserPagination
 
     def get(self, request):
         users = User.objects.all().order_by('-created_at')
@@ -102,8 +111,10 @@ class AdminUserListView(APIView):
                 Q(email__icontains=search)
             )
 
-        serializer = AdminUserSerializer(users, many=True)
-        return Response({"status": "success", "data": serializer.data})
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(users, request)
+        serializer = AdminUserSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
 
 
 class AdminUserDetailView(APIView):
@@ -178,7 +189,7 @@ class AdminUserDeleteView(APIView):
         # Also update client/nutritionist is_banned if exists
         if user.role == 'client':
             from client.models import Client
-            Client.objects.filter(user=user).update(is_banned=False)
+            Client.objects.filter(user=user).update(is_banned=True)
         elif user.role == 'nutritionist':
             from nutritionist.models import Nutritionist
             Nutritionist.objects.filter(user=user).update(is_approved=False)
@@ -518,67 +529,15 @@ class SubscriptionStatusView(APIView):
 
 
 class SubscriptionPurchaseView(APIView):
-    permission_classes = [IsAuthenticated, IsClient]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        try:
-            client = Client.objects.get(user=request.user)
-        except Client.DoesNotExist:
-            return Response({"status": "error", "message": "Client not found."}, status=404)
-
-        serializer = PurchaseSubscriptionSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response({
-                "status": "error",
-                "errors": serializer.errors
-            }, status=400)
-
-        plan_type          = serializer.validated_data['plan_type']
-        amount_paid        = serializer.validated_data['amount_paid']
-        transaction_number = serializer.validated_data['transaction_number']
-
-        # Check duplicate transaction
-        if PremiumSubscription.objects.filter(
-            transaction_number=transaction_number
-        ).exists():
-            return Response({
-                "status":  "error",
-                "message": "Transaction number already used.",
-            }, status=409)
-
-        # Calculate end date
-        
-        from django.utils import timezone
-        start_date = timezone.now()
-        if plan_type == 'monthly':
-            end_date = timezone.now() + datetime.timedelta(days=30)
-        else:
-            end_date = timezone.now() + datetime.timedelta(days=365)
-
-        # Expire any existing active subscriptions
-        PremiumSubscription.objects.filter(
-            client=client, status='active'
-        ).update(status='expired')
-
-        # Create new subscription
-        subscription = PremiumSubscription.objects.create(
-            client             = client,
-            plan_type          = plan_type,
-            amount_paid        = amount_paid,
-            transaction_number = transaction_number,
-            start_date         = start_date,
-            end_date           = end_date,
-            status             = 'active',
-        )
-
-        # Update client is_premium flag
-        client.is_premium = True
-        client.save()
-
         return Response({
-            "status": "success",
-            "data":   SubscriptionSerializer(subscription).data
-        }, status=201)
+            "status": "error",
+            "message": "This endpoint is deprecated and disabled. Use the /api/marketplace/checkout/ flow.",
+            "code": "ENDPOINT_DEPRECATED"
+        }, status=status.HTTP_410_GONE)
+
 
 # In admin_panel/views.py — ADD this import at the top:
 from nutritionist.models import Language
@@ -657,21 +616,19 @@ class AdminInquiryRespondView(APIView):
     def patch(self, request, pk):
         from community.models import FeedbackToAdmin
         from notifications.utils import notify
+        from .serializers import AdminInquiryReplySerializer
 
         try:
             inquiry = FeedbackToAdmin.objects.select_related('user').get(id=pk)
         except FeedbackToAdmin.DoesNotExist:
             return Response({"status": "error", "message": "Inquiry not found."}, status=404)
 
-        admin_response = request.data.get('admin_response')
-        if not admin_response:
-            return Response({
-                "status":  "error",
-                "message": "admin_response is required."
-            }, status=400)
+        serializer = AdminInquiryReplySerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({"status": "error", "errors": serializer.errors}, status=400)
 
-        inquiry.admin_response = admin_response
-        inquiry.status         = request.data.get('status', 'resolved')
+        inquiry.admin_response = serializer.validated_data['admin_response']
+        inquiry.status         = serializer.validated_data.get('status', 'resolved')
         inquiry.save()
 
         # Notify the client
@@ -731,3 +688,101 @@ class AdminDashboardStatsView(APIView):
                 "unresolved_inquiries": unresolved_inquiries,
             }
         })
+
+
+class AdminSubscriptionPricingView(APIView):
+    """
+    GET /api/v1/lookup/admin/subscriptions/pricing/
+    PUT /api/v1/lookup/admin/subscriptions/pricing/
+    """
+    permission_classes = [IsAuthenticated, IsAdmin]
+
+    @staticmethod
+    def _get_or_create_defaults():
+        from .models import SubscriptionTierPricing
+        monthly, _ = SubscriptionTierPricing.objects.get_or_create(
+            tier_code='pro_monthly',
+            defaults={'display_name': 'Pro Monthly', 'price': 9.99, 'billing_cycle': 'monthly'}
+        )
+        yearly, _ = SubscriptionTierPricing.objects.get_or_create(
+            tier_code='pro_yearly',
+            defaults={'display_name': 'Pro Yearly', 'price': 89.99, 'billing_cycle': 'yearly'}
+        )
+        return monthly, yearly
+
+    def get(self, request):
+        from .models import SubscriptionTierPricing
+        from .serializers import SubscriptionTierPricingSerializer
+        self._get_or_create_defaults()
+        tiers = SubscriptionTierPricing.objects.all().order_by('id')
+        serializer = SubscriptionTierPricingSerializer(tiers, many=True)
+        monthly_tier = tiers.filter(billing_cycle='monthly').first()
+        yearly_tier = tiers.filter(billing_cycle='yearly').first()
+        return Response({
+            "status": "success",
+            "data": {
+                "monthly": float(monthly_tier.price) if monthly_tier else 9.99,
+                "yearly": float(yearly_tier.price) if yearly_tier else 89.99,
+                "tiers": serializer.data
+            }
+        })
+
+    def put(self, request):
+        from .models import SubscriptionTierPricing
+        from .serializers import SubscriptionTierPricingSerializer, AdminSubscriptionPricingUpdateSerializer
+
+        self._get_or_create_defaults()
+        if not isinstance(request.data, dict):
+            return Response({"status": "error", "message": "Expected JSON object."}, status=400)
+
+        serializer = AdminSubscriptionPricingUpdateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({"status": "error", "errors": serializer.errors}, status=400)
+
+        vdata = serializer.validated_data
+        monthly_price = vdata.get('monthly') or vdata.get('pro_monthly')
+        yearly_price  = vdata.get('yearly') or vdata.get('pro_yearly')
+
+        if monthly_price is not None:
+            SubscriptionTierPricing.objects.filter(billing_cycle='monthly').update(price=monthly_price)
+
+        if yearly_price is not None:
+            SubscriptionTierPricing.objects.filter(billing_cycle='yearly').update(price=yearly_price)
+
+        tiers = SubscriptionTierPricing.objects.all().order_by('id')
+        serializer = SubscriptionTierPricingSerializer(tiers, many=True)
+        monthly_tier = tiers.filter(billing_cycle='monthly').first()
+        yearly_tier = tiers.filter(billing_cycle='yearly').first()
+        return Response({
+            "status": "success",
+            "message": "Subscription prices updated successfully.",
+            "data": {
+                "monthly": float(monthly_tier.price) if monthly_tier else 9.99,
+                "yearly": float(yearly_tier.price) if yearly_tier else 89.99,
+                "tiers": serializer.data
+            }
+        })
+
+
+class ClientSubscriptionPricingView(APIView):
+    """
+    GET /api/v1/client/subscriptions/pricing/ (public read)
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from .models import SubscriptionTierPricing
+        from .serializers import SubscriptionTierPricingSerializer
+        AdminSubscriptionPricingView._get_or_create_defaults()
+        tiers = SubscriptionTierPricing.objects.all().order_by('id')
+        serializer = SubscriptionTierPricingSerializer(tiers, many=True)
+        monthly_tier = tiers.filter(billing_cycle='monthly').first()
+        yearly_tier = tiers.filter(billing_cycle='yearly').first()
+        return Response({
+            "status": "success",
+            "data": {
+                "monthly": float(monthly_tier.price) if monthly_tier else 9.99,
+                "yearly": float(yearly_tier.price) if yearly_tier else 89.99,
+                "tiers": serializer.data
+            }
+        })

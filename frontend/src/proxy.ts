@@ -1,6 +1,48 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
+export const PUBLIC_PAGE_ROUTES = [
+  '/',
+  '/marketplace',
+  '/consultations',
+  '/consultations/nutritionists',
+  '/consultations/schedule',
+  '/blog',
+  '/services',
+  '/faq',
+  '/about',
+  '/privacypolicy',
+  '/login',
+  '/register',
+  '/register/nutritionist',
+  '/register/pending',
+] as const;
+
+export function isPublicPageRoute(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (
+    normalized === '/' ||
+    normalized === '/marketplace' ||
+    normalized.startsWith('/marketplace/') ||
+    normalized === '/consultations' ||
+    normalized === '/consultations/nutritionists' ||
+    normalized.startsWith('/consultations/nutritionists/') ||
+    normalized === '/consultations/schedule' ||
+    normalized === '/blog' ||
+    normalized.startsWith('/blog/') ||
+    normalized === '/services' ||
+    normalized === '/faq' ||
+    normalized === '/about' ||
+    normalized === '/privacypolicy' ||
+    normalized === '/login' ||
+    normalized === '/register' ||
+    normalized.startsWith('/register/')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -17,6 +59,11 @@ export function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL(redirectPath, request.url));
     }
     // If user is not authenticated, allow them to access register
+    return NextResponse.next();
+  }
+
+  // 2.5 Public browsing routes (marketplace, plan detail, nutritionist listings, etc.)
+  if (isPublicPageRoute(pathname)) {
     return NextResponse.next();
   }
 
@@ -69,8 +116,6 @@ export const config = {
     '/client/:path*',
     '/nutritionist/:path*',
     '/subscription/:path*',
-    '/consultations/nutritionists/:path*',
-    '/marketplace/:path*',
     '/payment/:path*',
   ],
 };

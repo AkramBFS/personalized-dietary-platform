@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Card,
   CardHeader,
@@ -11,8 +12,9 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/label";
-import { Loader2, User, Save, Activity, Camera } from "lucide-react";
+import { ArrowLeft, Loader2, User, Save, Activity, Camera } from "lucide-react";
 import { toast } from "sonner";
+import { getCookie, getSessionUser } from "@/lib/auth";
 import {
   ClientProfile,
   getClientProfile,
@@ -52,8 +54,17 @@ function optionValue(item: LookupItem): string {
   return item.value ?? item.name ?? item.label ?? String(item.id);
 }
 
+export function getRoleDashboardPath(role?: string | null): string {
+  if (role === "high_admin") return "/admin";
+  if (role === "nutritionist") return "/nutritionist";
+  return "/client";
+}
+
 export default function ProfilePage() {
   const [profile, setProfile] = useState<ClientProfile | null>(null);
+  const [dashboardHref, setDashboardHref] = useState<string>(() =>
+    getRoleDashboardPath(getCookie("user_role") ?? getSessionUser()?.role),
+  );
   const [countries, setCountries] = useState<LookupItem[]>([]);
   const [goals, setGoals] = useState<LookupItem[]>([]);
   const [activityLevels, setActivityLevels] = useState<LookupItem[]>([]);
@@ -148,8 +159,12 @@ export default function ProfilePage() {
         form.target_carbs,
         form.target_fats,
       ];
-      const hasAnyTargetValue = targetFields.some((value) => value.trim() !== "");
-      const hasAllTargetValues = targetFields.every((value) => value.trim() !== "");
+      const hasAnyTargetValue = targetFields.some(
+        (value) => value.trim() !== "",
+      );
+      const hasAllTargetValues = targetFields.every(
+        (value) => value.trim() !== "",
+      );
 
       if (hasAnyTargetValue && !hasAllTargetValues) {
         toast.error("Set calories, protein, carbs, and fat targets together.");
@@ -186,6 +201,12 @@ export default function ProfilePage() {
     }
   };
 
+  useEffect(() => {
+    setDashboardHref(
+      getRoleDashboardPath(getCookie("user_role") ?? getSessionUser()?.role),
+    );
+  }, []);
+
   if (loading) {
     return (
       <div className="flex justify-center p-12">
@@ -196,21 +217,37 @@ export default function ProfilePage() {
 
   if (!profile) {
     return (
-      <div className="p-12 text-center text-sm text-muted-foreground">
-        Profile unavailable.
+      <div className="mx-auto max-w-4xl space-y-6 p-12">
+        <div className="flex items-center gap-4">
+          <Button variant="ghost" asChild className="p-2">
+            <Link href={dashboardHref} aria-label="Back to dashboard">
+              <ArrowLeft className="h-5 w-5" />
+            </Link>
+          </Button>
+          <span className="text-sm text-muted-foreground">
+            Profile unavailable.
+          </span>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="mx-auto max-w-4xl space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight text-foreground">
-          User Profile
-        </h1>
-        <p className="text-muted-foreground">
-          Manage your health metrics and profile details.
-        </p>
+      <div className="flex items-center gap-4">
+        <Button variant="ghost" asChild className="p-2">
+          <Link href={dashboardHref} aria-label="Back to dashboard">
+            <ArrowLeft className="h-5 w-5" />
+          </Link>
+        </Button>
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+            User Profile
+          </h1>
+          <p className="text-muted-foreground">
+            Manage your health metrics and profile details.
+          </p>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
@@ -255,7 +292,7 @@ export default function ProfilePage() {
                   </span>
                 </div>
               </div>
-                <div className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
+              <div className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
                 <div className="flex justify-between gap-4">
                   <span className="text-muted-foreground">Goal</span>
                   <span className="text-right font-medium">
@@ -447,7 +484,10 @@ export default function ProfilePage() {
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="space-y-3">
-                      <Label htmlFor="target_calories" className="font-bold ml-1">
+                      <Label
+                        htmlFor="target_calories"
+                        className="font-bold ml-1"
+                      >
                         Target Calories (kcal)
                       </Label>
                       <Input
@@ -462,7 +502,10 @@ export default function ProfilePage() {
                       />
                     </div>
                     <div className="space-y-3">
-                      <Label htmlFor="target_protein" className="font-bold ml-1">
+                      <Label
+                        htmlFor="target_protein"
+                        className="font-bold ml-1"
+                      >
                         Target Protein (g)
                       </Label>
                       <Input
@@ -520,7 +563,7 @@ export default function ProfilePage() {
                     onChange={(event) =>
                       setSelectedPhoto(event.target.files?.[0] ?? null)
                     }
-                    className="h-auto py-4 px-6 rounded-2xl bg-card/40 backdrop-blur-md border-border shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
+                    className="file:rounded-md file:border-0 file:bg-primary file:px-4 file:text-sm file:font-medium file:text-primary-foreground h-auto py-4 px-6 rounded-2xl bg-card/40 backdrop-blur-md border-border shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
                   />
                 </div>
                 <div className="flex justify-end">
