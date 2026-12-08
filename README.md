@@ -22,7 +22,7 @@ The system combines:
 > **Note:** NutriPlatform provides automated dietary insights and approximate calorie estimations. It is not a diagnostic tool and does not replace advice from a qualified healthcare professional.
 
 ---
-##  Preview Video Link
+##  Preview Video Link (Older design + only landing page)
 https://vimeo.com/1222755957?fl=ip&fe=ec
 
 ## Table of Contents
