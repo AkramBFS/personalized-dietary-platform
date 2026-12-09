@@ -1,4 +1,4 @@
-fastapi>=0.135.3
+fastapi>=0.165.2
 uvicorn>=0.44.0
 onnxruntime>=1.24.4
 numpy>=2.3.5
