@@ -23,7 +23,7 @@ bandit>=1.9.4
 pip-audit>=2.10.1
 redis>=5.2.0
 hiredis>=3.1.0
-gunicorn>=23.0.0
+gunicorn>=27.0.1
 # pypdf parses untrusted certification uploads in the web process; screening is best-effort.
 pypdf==6.19.0
 
