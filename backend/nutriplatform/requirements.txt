@@ -21,7 +21,7 @@ urllib3>=2.7.0
 sqlparse>=0.6.0
 bandit>=1.9.4
 pip-audit>=2.10.1
-redis>=5.2.0
+redis>=8.2.0
 hiredis>=3.1.0
 gunicorn>=23.0.0
 # pypdf parses untrusted certification uploads in the web process; screening is best-effort.
