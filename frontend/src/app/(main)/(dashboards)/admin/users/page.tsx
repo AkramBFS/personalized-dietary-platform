@@ -1,11 +1,33 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  Activity,
+  Calendar,
+  Eye,
+  Loader2,
+  Mail,
+  Search,
+  Shield,
+  Trash2,
+  UserCircle,
+  Users,
+} from "lucide-react";
+import { toast } from "sonner";
 import { Input } from "@/components/ui/Input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -15,527 +37,721 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
-  getAdminUsers,
-  getAdminUserDetail,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { TableSkeletonRows } from "@/components/ui/TableSkeleton";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { PaginationControls } from "@/components/ui/PaginationControls";
+import { formatCurrency, formatDate } from "@/lib/formatters";
+import {
   banUser,
   deleteUser,
+  getAdminUserDetail,
+  getAdminUsers,
   type AdminUser,
+  type AdminUserDetail,
 } from "@/lib/admin";
-import { toast } from "sonner";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import GenericDropdown from "@/components/ui/GenericDropdown";
-import {
-  Eye,
-  Search,
-  X,
-  Trash2,
-  User,
-  Mail,
-  Calendar,
-  Shield,
-  Activity,
-  UserCircle,
-} from "lucide-react";
 
-const getDisplayRole = (role?: string) => {
+const PAGE_SIZE = 15;
+const VALID_ROLES = new Set(["all", "client", "nutritionist", "high_admin"]);
+
+function getDisplayRole(role?: string): string {
   if (!role) return "Unknown";
   if (role === "high_admin") return "Admin";
-  return role.replace("_", " ");
-};
+  return role.replace(/_/g, " ");
+}
 
-export default function AdminUsersPage() {
+function AdminUsersPageInner() {
+  const searchParams = useSearchParams();
+  const initialRoleParam = searchParams.get("role") ?? "all";
+
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [query, setQuery] = useState("");
-  const [roleFilter, setRoleFilter] = useState<string>("all");
+  const [roleFilter, setRoleFilter] = useState<string>(
+    VALID_ROLES.has(initialRoleParam) ? initialRoleParam : "all",
+  );
+  const [page, setPage] = useState(1);
+
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
-  const [userDetails, setUserDetails] = useState<any>(null);
+  const [userDetails, setUserDetails] = useState<
+    (AdminUserDetail & { is_staff?: boolean }) | null
+  >(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+
+  const [userToBan, setUserToBan] = useState<AdminUser | null>(null);
+  const [isBanning, setIsBanning] = useState(false);
+
   const [userToDelete, setUserToDelete] = useState<AdminUser | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const data = await getAdminUsers();
-        setUsers(data);
-      } catch (error) {
-        toast.error("Failed to fetch users");
-      } finally {
-        setLoading(false);
-      }
-    };
-    void load();
+    const param = searchParams.get("role");
+    if (param && VALID_ROLES.has(param)) {
+      setRoleFilter(param);
+      setPage(1);
+    }
+  }, [searchParams]);
+
+  const loadUsers = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await getAdminUsers();
+      setUsers(Array.isArray(data) ? data : []);
+    } catch {
+      setError("We couldn't load the user directory. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    void loadUsers();
+  }, [loadUsers]);
+
   const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
     return users
       .filter((user) => {
         const matchesQuery =
-          user.username.toLowerCase().includes(query.toLowerCase()) ||
-          user.email.toLowerCase().includes(query.toLowerCase());
+          !q ||
+          user.username.toLowerCase().includes(q) ||
+          user.email.toLowerCase().includes(q);
         const matchesRole = roleFilter === "all" || user.role === roleFilter;
         return matchesQuery && matchesRole;
       })
       .sort(
         (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime(), // Changed here
+          new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
       );
   }, [users, query, roleFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedUsers = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, safePage]);
+
   const handleViewDetails = async (user: AdminUser) => {
     setSelectedUser(user);
-    setIsModalOpen(true);
+    setUserDetails(null);
     setDetailsLoading(true);
     try {
       const data = await getAdminUserDetail(user.id);
-      setUserDetails(data);
-    } catch (error) {
-      console.error("Failed to fetch user details", error);
+      setUserDetails(data as AdminUserDetail & { is_staff?: boolean });
+    } catch {
       setUserDetails(null);
     } finally {
       setDetailsLoading(false);
     }
   };
 
-  const handleDeleteUser = (user: AdminUser) => {
-    setUserToDelete(user);
+  const confirmBanToggle = async () => {
+    if (!userToBan) return;
+    setIsBanning(true);
+    const nextIsActive = !userToBan.is_active;
+    try {
+      // Backend expects `is_banned: true` when banning an active user (`user.is_active`)
+      await banUser(userToBan.id, userToBan.is_active);
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === userToBan.id ? { ...u, is_active: nextIsActive } : u,
+        ),
+      );
+      setSelectedUser((prev) =>
+        prev && prev.id === userToBan.id
+          ? { ...prev, is_active: nextIsActive }
+          : prev,
+      );
+      setUserDetails((prev) =>
+        prev && prev.id === userToBan.id
+          ? { ...prev, is_active: nextIsActive }
+          : prev,
+      );
+      toast.success(
+        nextIsActive ? "User account unbanned." : "User account banned.",
+      );
+      setUserToBan(null);
+    } catch {
+      toast.error(
+        `Could not ${userToBan.is_active ? "ban" : "unban"} this user.`,
+      );
+    } finally {
+      setIsBanning(false);
+    }
   };
 
   const confirmDeleteUser = async () => {
     if (!userToDelete) return;
-
+    setIsDeleting(true);
     try {
       await deleteUser(userToDelete.id);
       setUsers((prev) => prev.filter((u) => u.id !== userToDelete.id));
-      setIsModalOpen(false);
+      if (selectedUser?.id === userToDelete.id) {
+        setSelectedUser(null);
+        setUserDetails(null);
+      }
+      toast.success("User permanently deleted.");
       setUserToDelete(null);
-      toast.success("User deleted successfully");
-    } catch (error) {
-      toast.error("Failed to delete user");
+    } catch {
+      toast.error("Could not delete this user. Please try again.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
-  const handleBanToggle = async (user: AdminUser) => {
-    try {
-      await banUser(user.id, user.is_active);
-      setUsers((prev) =>
-        prev.map((u) =>
-          u.id === user.id ? { ...u, is_active: !user.is_active } : u,
-        ),
-      );
-      if (userDetails && userDetails.id === user.id) {
-        setUserDetails({ ...userDetails, is_active: !user.is_active });
-      }
-      toast.success(
-        `User ${user.is_active ? "banned" : "unbanned"} successfully`,
-      );
-    } catch (error) {
-      toast.error(`Failed to ${user.is_active ? "ban" : "unban"} user`);
-    }
-  };
+  const modalActiveState = userDetails?.is_active ?? selectedUser?.is_active ?? true;
+  const hasRoleProfile = Boolean(
+    (userDetails?.role === "client" && userDetails.client) ||
+      (userDetails?.role === "nutritionist" && userDetails.nutritionist),
+  );
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-10">
-      <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">User Management</h1>
-          <p className="text-muted-foreground mt-1">
-            Review users by role and account status.
-          </p>
-        </div>
-        <div className="flex items-center gap-4">
-          <GenericDropdown
-            value={roleFilter}
-            onChange={setRoleFilter}
-            options={[
-              { label: "All Roles", value: "all" },
-              { label: "Client", value: "client" },
-              { label: "Nutritionist", value: "nutritionist" },
-              { label: "Admin", value: "high_admin" },
-            ]}
-            placeholder="Filter by role"
-            className="w-40 py-2 px-4 text-sm"
+    <div className="mx-auto max-w-6xl space-y-6 pb-10">
+      <PageHeader
+        title="User Management"
+        description="Search accounts, filter by role, review clinical or specialist profiles, and manage account status."
+      />
+
+      {/* Responsive Filter Bar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full sm:max-w-sm">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
           />
-          <div className="relative w-80">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="pl-9 h-14"
-              placeholder="Search users..."
-            />
-          </div>
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(1);
+            }}
+            className="pl-9"
+            placeholder="Search by username or email..."
+          />
+        </div>
+
+        <div className="w-full sm:w-48">
+          <Select
+            value={roleFilter}
+            onValueChange={(value) => {
+              setRoleFilter(value);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger aria-label="Filter users by role">
+              <SelectValue placeholder="Filter by role" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Roles</SelectItem>
+              <SelectItem value="client">Client</SelectItem>
+              <SelectItem value="nutritionist">Nutritionist</SelectItem>
+              <SelectItem value="high_admin">Admin</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
       </div>
 
-      <Card className="border-border shadow-sm overflow-hidden">
-        <CardHeader>
-          <CardTitle>All Users</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Username</TableHead>
-                <TableHead>Email</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Join Date</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {loading
-                ? Array.from({ length: 6 }).map((_, idx) => (
-                    <TableRow key={idx}>
-                      <TableCell colSpan={6}>
-                        <Skeleton className="h-8 w-full" />
-                      </TableCell>
-                    </TableRow>
-                  ))
-                : filtered.map((user) => (
-                    <TableRow key={user.id}>
-                      <TableCell className="font-medium">
-                        {user.username}
-                      </TableCell>
-                      <TableCell>{user.email}</TableCell>
-                      <TableCell className="capitalize">
-                        {getDisplayRole(user.role)}
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant="outline"
-                          className={
-                            user.is_active
-                              ? "text-primary border-primary/30"
-                              : "text-destructive border-destructive/30"
-                          }
-                        >
-                          {user.is_active ? "Active" : "Banned"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        {new Date(user.created_at).toLocaleDateString()}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-2">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleViewDetails(user)}
-                          >
-                            <Eye className="w-4 h-4 mr-2" />
-                            View
-                          </Button>
-                          <Button
-                            variant={user.is_active ? "destructive" : "outline"}
-                            size="sm"
-                            onClick={() => handleBanToggle(user)}
-                          >
-                            {user.is_active ? "Ban" : "Unban"}
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
+      {error ? (
+        <ErrorState
+          title="Could not load users"
+          message={error}
+          onRetry={() => void loadUsers()}
+        />
+      ) : (
+        <Card className="overflow-hidden border-border shadow-xs">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">
+              Accounts ({filtered.length})
+            </CardTitle>
+          </CardHeader>
+
+          <CardContent className="p-0 sm:p-6 sm:pt-0">
+            {/* Mobile Cards */}
+            <div className="divide-y divide-border md:hidden">
+              {loading ? (
+                <div className="space-y-3 p-4">
+                  {[1, 2, 3, 4].map((i) => (
+                    <Skeleton key={i} className="h-28 w-full rounded-xl" />
                   ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-card rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden border border-border flex flex-col">
-            {/* Modal Header */}
-            <div className="flex justify-between items-center p-6 border-b border-border bg-muted/30">
-              <div className="flex items-center gap-4">
-                <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-                  <UserCircle className="w-8 h-8" />
                 </div>
-                <div>
-                  <h2 className="text-xl font-bold leading-tight">
-                    {selectedUser?.username}
-                  </h2>
-                  <p className="text-sm text-muted-foreground">
-                    User ID: #{selectedUser?.id}
-                  </p>
+              ) : paginatedUsers.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={<Users className="h-6 w-6" aria-hidden="true" />}
+                    title="No users found"
+                    description="Try clearing your search query or switching the role filter."
+                  />
                 </div>
-              </div>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="p-2 rounded-full hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
-              >
-                <X className="w-6 h-6" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div
-              className="flex-1 overflow-y-auto p-6 space-y-8"
-              data-lenis-prevent
-            >
-              {detailsLoading ? (
-                <div className="space-y-6">
-                  <div className="grid grid-cols-3 gap-4">
-                    <Skeleton className="h-20 w-full rounded-xl" />
-                    <Skeleton className="h-20 w-full rounded-xl" />
-                    <Skeleton className="h-20 w-full rounded-xl" />
-                  </div>
-                  <Skeleton className="h-40 w-full rounded-xl" />
-                </div>
-              ) : userDetails ? (
-                <>
-                  {/* Quick Info Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="bg-muted/30 p-4 rounded-xl border border-border/50">
-                      <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                        <Shield className="w-4 h-4" />
-                        <span className="text-xs font-semibold uppercase tracking-wider">
-                          Role
-                        </span>
-                      </div>
-                      <p className="font-bold capitalize">
-                        {getDisplayRole(userDetails.role)}
-                      </p>
-                    </div>
-                    <div className="bg-muted/30 p-4 rounded-xl border border-border/50">
-                      <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                        <Activity className="w-4 h-4" />
-                        <span className="text-xs font-semibold uppercase tracking-wider">
-                          Status
-                        </span>
-                      </div>
-                      <Badge
-                        variant="outline"
-                        className={
-                          userDetails.is_active
-                            ? "text-primary border-primary/30"
-                            : "text-destructive border-destructive/30"
-                        }
-                      >
-                        {userDetails.is_active ? "Active" : "Banned"}
-                      </Badge>
-                    </div>
-                    <div className="bg-muted/30 p-4 rounded-xl border border-border/50">
-                      <div className="flex items-center gap-2 text-muted-foreground mb-1">
-                        <Calendar className="w-4 h-4" />
-                        <span className="text-xs font-semibold uppercase tracking-wider">
-                          Joined
-                        </span>
-                      </div>
-                      <p className="font-bold">
-                        {new Date(userDetails.created_at).toLocaleDateString()}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Contact Info */}
-                  <div className="space-y-3">
-                    <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-widest flex items-center gap-2">
-                      <Mail className="w-4 h-4" /> Account Details
-                    </h3>
-                    <div className="bg-card border border-border rounded-xl p-4 space-y-2">
-                      <div className="flex justify-between items-center py-2 border-b border-border/50 last:border-0">
-                        <span className="text-sm text-muted-foreground">
-                          Email Address
-                        </span>
-                        <span className="text-sm font-medium">
-                          {userDetails.email}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center py-2 border-b border-border/50 last:border-0">
-                        <span className="text-sm text-muted-foreground">
-                          Username
-                        </span>
-                        <span className="text-sm font-medium">
-                          {userDetails.username}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center py-2 border-b border-border/50 last:border-0">
-                        <span className="text-sm text-muted-foreground">
-                          Staff Status
-                        </span>
-                        <Badge variant="secondary" className="font-mono">
-                          {userDetails.is_staff ? "Yes" : "No"}
-                        </Badge>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Role Specific Content */}
-                  {userDetails.role === "client" && userDetails.client && (
-                    <div className="space-y-4">
-                      <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-widest">
-                        Client Physical Profile
-                      </h3>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        <div className="bg-primary/5 p-3 rounded-lg border border-primary/10 text-center">
-                          <p className="text-xs text-muted-foreground">Age</p>
-                          <p className="text-lg font-bold text-primary">
-                            {userDetails.client.age}
-                          </p>
-                        </div>
-                        <div className="bg-primary/5 p-3 rounded-lg border border-primary/10 text-center">
-                          <p className="text-xs text-muted-foreground">
-                            Weight
-                          </p>
-                          <p className="text-lg font-bold text-primary">
-                            {userDetails.client.weight}kg
-                          </p>
-                        </div>
-                        <div className="bg-primary/5 p-3 rounded-lg border border-primary/10 text-center">
-                          <p className="text-xs text-muted-foreground">
-                            Height
-                          </p>
-                          <p className="text-lg font-bold text-primary">
-                            {userDetails.client.height}cm
-                          </p>
-                        </div>
-                        <div className="bg-primary/5 p-3 rounded-lg border border-primary/10 text-center">
-                          <p className="text-xs text-muted-foreground">BMI</p>
-                          <p className="text-lg font-bold text-primary">
-                            {userDetails.client.bmi}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="bg-muted/20 p-4 rounded-xl border border-border">
-                        <p className="text-sm font-medium mb-1">
-                          Health History
-                        </p>
-                        <p className="text-sm text-muted-foreground italic">
-                          {userDetails.client.health_history ||
-                            "No recorded history"}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  {userDetails.role === "nutritionist" &&
-                    userDetails.nutritionist && (
-                      <div className="space-y-4">
-                        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-widest">
-                          Professional Profile
-                        </h3>
-                        <div className="grid grid-cols-2 gap-4">
-                          <div className="space-y-1">
-                            <p className="text-xs text-muted-foreground">
-                              Specialization
-                            </p>
-                            <p className="font-medium">
-                              {userDetails.nutritionist.specialization?.name ||
-                                "N/A"}
-                            </p>
-                          </div>
-                          <div className="space-y-1">
-                            <p className="text-xs text-muted-foreground">
-                              Experience
-                            </p>
-                            <p className="font-medium">
-                              {userDetails.nutritionist.years_experience} Years
-                            </p>
-                          </div>
-                          <div className="space-y-1">
-                            <p className="text-xs text-muted-foreground">
-                              Rate
-                            </p>
-                            <p className="font-medium text-emerald-600">
-                              ${userDetails.nutritionist.consultation_price}
-                              /session
-                            </p>
-                          </div>
-                        </div>
-                        <div className="bg-muted/20 p-4 rounded-xl border border-border">
-                          <p className="text-sm font-medium mb-1">
-                            Professional Bio
-                          </p>
-                          <p className="text-sm text-muted-foreground">
-                            {userDetails.nutritionist.bio}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                </>
               ) : (
-                <div className="flex flex-col items-center justify-center py-12 text-center">
-                  <div className="h-12 w-12 rounded-full bg-destructive/10 flex items-center justify-center text-destructive mb-4">
-                    <X className="w-6 h-6" />
+                paginatedUsers.map((user) => (
+                  <div key={user.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-foreground">
+                          {user.username}
+                        </p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {user.email}
+                        </p>
+                      </div>
+                      <StatusBadge
+                        status={user.is_active ? "active" : "banned"}
+                        label={user.is_active ? "Active" : "Banned"}
+                        tone={user.is_active ? "success" : "danger"}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span className="capitalize">
+                        {getDisplayRole(user.role)}
+                      </span>
+                      <span>Joined {formatDate(user.created_at)}</span>
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void handleViewDetails(user)}
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        View
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={user.is_active ? "destructive" : "outline"}
+                        size="sm"
+                        onClick={() => setUserToBan(user)}
+                      >
+                        {user.is_active ? "Ban" : "Unban"}
+                      </Button>
+                    </div>
                   </div>
-                  <p className="text-muted-foreground font-medium">
-                    Failed to load detailed information for this user.
-                  </p>
-                </div>
+                ))
               )}
             </div>
 
-            {/* Modal Footer */}
-            <div className="p-6 border-t border-border bg-muted/30 flex items-center justify-between">
-              <Button
-                variant="outline"
-                onClick={() => setIsModalOpen(false)}
-                className="rounded-full px-6"
-              >
-                Close
-              </Button>
-              <div className="flex gap-3">
-                <Button
-                  variant={
-                    (userDetails?.is_active ?? selectedUser?.is_active)
-                      ? "outline"
-                      : "default"
-                  }
-                  onClick={() => selectedUser && handleBanToggle(selectedUser)}
-                  className="rounded-full px-6"
-                  disabled={detailsLoading}
-                >
-                  {(userDetails?.is_active ?? selectedUser?.is_active)
-                    ? "Ban User"
-                    : "Unban User"}
-                </Button>
-                <Button
-                  variant="destructive"
-                  onClick={() => selectedUser && handleDeleteUser(selectedUser)}
-                  className="rounded-full px-6 flex items-center gap-2"
-                  disabled={detailsLoading}
-                >
-                  <Trash2 className="w-4 h-4" />
-                  Delete Permanent
-                </Button>
-              </div>
+            {/* Desktop Table */}
+            <div className="hidden md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead>Username</TableHead>
+                    <TableHead>Email</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Joined</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {loading ? (
+                    <TableSkeletonRows columns={6} rows={6} />
+                  ) : paginatedUsers.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={6} className="py-10">
+                        <EmptyState
+                          icon={<Users className="h-6 w-6" aria-hidden="true" />}
+                          title="No users match your filters"
+                          description="Try adjusting the search text or role selection."
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    paginatedUsers.map((user) => (
+                      <TableRow key={user.id}>
+                        <TableCell className="font-semibold text-foreground">
+                          {user.username}
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {user.email}
+                        </TableCell>
+                        <TableCell className="capitalize">
+                          {getDisplayRole(user.role)}
+                        </TableCell>
+                        <TableCell>
+                          <StatusBadge
+                            status={user.is_active ? "active" : "banned"}
+                            label={user.is_active ? "Active" : "Banned"}
+                            tone={user.is_active ? "success" : "danger"}
+                          />
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {formatDate(user.created_at)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void handleViewDetails(user)}
+                            >
+                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              View
+                            </Button>
+                            <Button
+                              type="button"
+                              variant={
+                                user.is_active ? "destructive" : "outline"
+                              }
+                              size="sm"
+                              onClick={() => setUserToBan(user)}
+                            >
+                              {user.is_active ? "Ban" : "Unban"}
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
             </div>
-          </div>
-        </div>
+
+            {filtered.length > PAGE_SIZE ? (
+              <div className="border-t border-border p-4">
+                <PaginationControls
+                  currentPage={safePage}
+                  totalPages={totalPages}
+                  totalItems={filtered.length}
+                  pageSize={PAGE_SIZE}
+                  onPageChange={setPage}
+                />
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
       )}
 
-      {/* Delete User Confirmation Dialog */}
-      <AlertDialog open={!!userToDelete} onOpenChange={(open) => !open && setUserToDelete(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete User Account</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete user <strong>{userToDelete?.username}</strong>? This action is permanent and irreversible.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setUserToDelete(null)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmDeleteUser}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+      {/* User Detail Dialog */}
+      <Dialog
+        open={selectedUser !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedUser(null);
+            setUserDetails(null);
+          }
+        }}
+      >
+        <DialogContent
+          className="max-h-[90vh] max-w-2xl overflow-y-auto"
+          data-lenis-prevent
+        >
+          <DialogHeader>
+            <div className="flex items-center gap-3 pr-6">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand">
+                <UserCircle className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div>
+                <DialogTitle>{selectedUser?.username}</DialogTitle>
+                <DialogDescription className="font-mono text-xs">
+                  User ID #{selectedUser?.id}
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {detailsLoading ? (
+            <div className="space-y-4 py-4">
+              <div className="grid grid-cols-3 gap-3">
+                <Skeleton className="h-20 w-full rounded-xl" />
+                <Skeleton className="h-20 w-full rounded-xl" />
+                <Skeleton className="h-20 w-full rounded-xl" />
+              </div>
+              <Skeleton className="h-36 w-full rounded-xl" />
+            </div>
+          ) : userDetails ? (
+            <Tabs defaultValue="account" className="w-full pt-2">
+              <TabsList className="mb-4">
+                <TabsTrigger value="account">Account</TabsTrigger>
+                {hasRoleProfile ? (
+                  <TabsTrigger value="profile">Role Profile</TabsTrigger>
+                ) : null}
+              </TabsList>
+
+              <TabsContent value="account" className="mt-0 space-y-5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-border bg-muted/30 p-3.5">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                      Role
+                    </p>
+                    <p className="mt-1 font-semibold capitalize text-foreground">
+                      {getDisplayRole(userDetails.role)}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-muted/30 p-3.5">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+                      Status
+                    </p>
+                    <div className="mt-1">
+                      <StatusBadge
+                        status={modalActiveState ? "active" : "banned"}
+                        label={modalActiveState ? "Active" : "Banned"}
+                        tone={modalActiveState ? "success" : "danger"}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-muted/30 p-3.5">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                      Joined
+                    </p>
+                    <p className="mt-1 font-semibold text-foreground">
+                      {formatDate(userDetails.created_at)}
+                    </p>
+                  </div>
+                </div>
+
+                <dl className="divide-y divide-border rounded-xl border border-border bg-card px-4 text-sm">
+                  <div className="flex items-center justify-between gap-4 py-3">
+                    <dt className="flex items-center gap-1.5 text-muted-foreground">
+                      <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                      Email
+                    </dt>
+                    <dd className="break-all font-medium text-foreground">
+                      {userDetails.email}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 py-3">
+                    <dt className="text-muted-foreground">Username</dt>
+                    <dd className="font-medium text-foreground">
+                      {userDetails.username}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 py-3">
+                    <dt className="text-muted-foreground">Staff Access</dt>
+                    <dd>
+                      <Badge variant="secondary" className="font-mono text-xs">
+                        {userDetails.is_staff ? "Yes" : "No"}
+                      </Badge>
+                    </dd>
+                  </div>
+                </dl>
+              </TabsContent>
+
+              {hasRoleProfile ? (
+                <TabsContent value="profile" className="mt-0 space-y-4">
+                  {userDetails.role === "client" && userDetails.client ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        <div className="rounded-xl border border-border bg-muted/30 p-3 text-center">
+                          <p className="text-xs text-muted-foreground">Age</p>
+                          <p className="mt-0.5 text-lg font-bold text-foreground">
+                            {userDetails.client.age ?? "—"}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-border bg-muted/30 p-3 text-center">
+                          <p className="text-xs text-muted-foreground">
+                            Weight
+                          </p>
+                          <p className="mt-0.5 text-lg font-bold text-foreground">
+                            {userDetails.client.weight
+                              ? `${userDetails.client.weight} kg`
+                              : "—"}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-border bg-muted/30 p-3 text-center">
+                          <p className="text-xs text-muted-foreground">
+                            Height
+                          </p>
+                          <p className="mt-0.5 text-lg font-bold text-foreground">
+                            {userDetails.client.height
+                              ? `${userDetails.client.height} cm`
+                              : "—"}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-border bg-muted/30 p-3 text-center">
+                          <p className="text-xs text-muted-foreground">BMI</p>
+                          <p className="mt-0.5 text-lg font-bold text-brand">
+                            {userDetails.client.bmi ?? "—"}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-border bg-muted/20 p-4 text-sm">
+                        <p className="font-semibold text-foreground">
+                          Health History
+                        </p>
+                        <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
+                          {userDetails.client.health_history ||
+                            "No health history recorded."}
+                        </p>
+                      </div>
+                    </>
+                  ) : null}
+
+                  {userDetails.role === "nutritionist" &&
+                  userDetails.nutritionist ? (
+                    <>
+                      <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div className="rounded-xl border border-border bg-muted/30 p-3.5">
+                          <dt className="text-xs text-muted-foreground">
+                            Specialization
+                          </dt>
+                          <dd className="mt-1 font-semibold text-foreground">
+                            {userDetails.nutritionist.specialization?.name ||
+                              "Not set"}
+                          </dd>
+                        </div>
+                        <div className="rounded-xl border border-border bg-muted/30 p-3.5">
+                          <dt className="text-xs text-muted-foreground">
+                            Experience
+                          </dt>
+                          <dd className="mt-1 font-semibold text-foreground">
+                            {userDetails.nutritionist.years_experience != null
+                              ? `${userDetails.nutritionist.years_experience} years`
+                              : "Not set"}
+                          </dd>
+                        </div>
+                        <div className="rounded-xl border border-border bg-muted/30 p-3.5">
+                          <dt className="text-xs text-muted-foreground">
+                            Consultation Rate
+                          </dt>
+                          <dd className="mt-1 font-semibold text-brand">
+                            {userDetails.nutritionist.consultation_price != null
+                              ? `${formatCurrency(userDetails.nutritionist.consultation_price)}/session`
+                              : "Not set"}
+                          </dd>
+                        </div>
+                      </dl>
+                      <div className="rounded-xl border border-border bg-muted/20 p-4 text-sm">
+                        <p className="font-semibold text-foreground">
+                          Professional Bio
+                        </p>
+                        <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
+                          {userDetails.nutritionist.bio || "No bio provided."}
+                        </p>
+                      </div>
+                    </>
+                  ) : null}
+                </TabsContent>
+              ) : null}
+            </Tabs>
+          ) : (
+            <div className="py-6">
+              <ErrorState
+                title="Could not load account details"
+                message="Failed to retrieve detailed profile data for this user."
+                onRetry={
+                  selectedUser
+                    ? () => void handleViewDetails(selectedUser)
+                    : undefined
+                }
+              />
+            </div>
+          )}
+
+          <DialogFooter className="flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:justify-between">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setSelectedUser(null);
+                setUserDetails(null);
+              }}
             >
-              Delete Permanently
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+              Close
+            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant={modalActiveState ? "outline" : "default"}
+                disabled={detailsLoading || !selectedUser}
+                onClick={() => {
+                  if (selectedUser) {
+                    setUserToBan({
+                      ...selectedUser,
+                      is_active: modalActiveState,
+                    });
+                  }
+                }}
+              >
+                {modalActiveState ? "Ban User" : "Unban User"}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={detailsLoading || !selectedUser}
+                onClick={() => {
+                  if (selectedUser) setUserToDelete(selectedUser);
+                }}
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Delete Permanently
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Ban / Unban Confirmation */}
+      <ConfirmDialog
+        open={userToBan !== null}
+        onOpenChange={(open) => {
+          if (!open && !isBanning) setUserToBan(null);
+        }}
+        title={
+          userToBan?.is_active ? "Ban user account?" : "Unban user account?"
+        }
+        description={
+          userToBan?.is_active
+            ? `Banning ${userToBan.username} will immediately revoke their access to SVMB.`
+            : `Restoring ${userToBan?.username ?? "this user"} will allow them to sign in again.`
+        }
+        confirmLabel={userToBan?.is_active ? "Ban User" : "Unban User"}
+        variant={userToBan?.is_active ? "destructive" : "default"}
+        isLoading={isBanning}
+        onConfirm={() => void confirmBanToggle()}
+      />
+
+      {/* Delete Confirmation */}
+      <ConfirmDialog
+        open={userToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !isDeleting) setUserToDelete(null);
+        }}
+        title="Delete user permanently?"
+        description={
+          userToDelete
+            ? `Are you sure you want to permanently delete "${userToDelete.username}"? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete Permanently"
+        variant="destructive"
+        isLoading={isDeleting}
+        onConfirm={() => void confirmDeleteUser()}
+      />
     </div>
+  );
+}
+
+export default function AdminUsersPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[360px] items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-brand" />
+        </div>
+      }
+    >
+      <AdminUsersPageInner />
+    </Suspense>
   );
 }

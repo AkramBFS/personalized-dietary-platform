@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
-import { useDebounce } from "@/hooks/use-debounce";
-import { Search } from "lucide-react";
-import { Input } from "@/components/ui/Input";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Archive, Check, Eye, FileText, Search, X } from "lucide-react";
 import { toast } from "sonner";
+import { useDebounce } from "@/hooks/use-debounce";
+import { Input } from "@/components/ui/Input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/badge";
@@ -18,613 +20,752 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Eye, Check, X, Archive, Edit, Trash2 } from "lucide-react";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { TableSkeletonRows } from "@/components/ui/TableSkeleton";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { formatCurrency, formatDate } from "@/lib/formatters";
+import {
+  approvePlan,
+  archivePlan,
   getModerationPlans,
   getPlanDetail,
-  approvePlan,
   rejectPlan,
-  archivePlan,
   type ModerationPlan,
 } from "@/lib/admin";
-import { getMarketplacePlans, getMarketplacePlanDetail } from "@/lib/api";
+import {
+  getMarketplacePlanDetail,
+  getMarketplacePlans,
+} from "@/lib/api";
+
+interface AdminPlanRow {
+  id: number;
+  title: string;
+  plan_type?: string;
+  status?: string;
+  price: number;
+  category?: string;
+  created_at?: string;
+}
+
+interface PlanMealSummary {
+  name?: string;
+  calories?: number;
+}
+
+interface PlanDaySummary {
+  day_index: number;
+  instructions?: string;
+  breakfast?: PlanMealSummary;
+  lunch?: PlanMealSummary;
+  dinner?: PlanMealSummary;
+  snacks?: PlanMealSummary;
+}
+
+interface PlanDetailRecord {
+  id: number;
+  title?: string;
+  plan_type?: string;
+  price?: number;
+  creator?: string;
+  nutritionist_username?: string;
+  description?: string;
+  content?: string;
+  content_json?: PlanDaySummary[];
+}
+
+function formatPlanType(type?: string): string {
+  if (!type) return "Public";
+  return type.replace(/-/g, " ");
+}
+
+function AdminPlansTable({
+  plans,
+  loading,
+  dateColumnLabel,
+  emptyTitle,
+  emptyDescription,
+  isPendingTab,
+  onView,
+  onRequestArchive,
+}: {
+  plans: AdminPlanRow[];
+  loading: boolean;
+  dateColumnLabel: string;
+  emptyTitle: string;
+  emptyDescription: string;
+  isPendingTab?: boolean;
+  onView: (plan: AdminPlanRow) => void;
+  onRequestArchive?: (plan: AdminPlanRow) => void;
+}) {
+  return (
+    <>
+      {/* Mobile Cards */}
+      <div className="divide-y divide-border md:hidden">
+        {loading ? (
+          <div className="space-y-3 p-4">
+            {[1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-24 w-full rounded-xl" />
+            ))}
+          </div>
+        ) : plans.length === 0 ? (
+          <div className="p-6">
+            <EmptyState
+              icon={<FileText className="h-6 w-6" aria-hidden="true" />}
+              title={emptyTitle}
+              description={emptyDescription}
+            />
+          </div>
+        ) : (
+          plans.map((plan) => (
+            <div key={plan.id} className="space-y-3 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-foreground">
+                    {plan.title}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {plan.created_at ? formatDate(plan.created_at) : "—"}
+                  </p>
+                </div>
+                <span className="shrink-0 font-semibold tabular-nums text-brand">
+                  {plan.price === 0 ? "Free" : formatCurrency(plan.price)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <Badge variant="outline" className="capitalize text-xs">
+                  {formatPlanType(plan.plan_type)}
+                </Badge>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onView(plan)}
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    {isPendingTab ? "Review" : "View"}
+                  </Button>
+                  {onRequestArchive ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      onClick={() => onRequestArchive(plan)}
+                    >
+                      <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                      Archive
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden md:block">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-muted/40">
+              <TableHead>Title</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead>Price</TableHead>
+              <TableHead>{dateColumnLabel}</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {loading ? (
+              <TableSkeletonRows columns={5} rows={4} />
+            ) : plans.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={5} className="py-10">
+                  <EmptyState
+                    icon={<FileText className="h-6 w-6" aria-hidden="true" />}
+                    title={emptyTitle}
+                    description={emptyDescription}
+                  />
+                </TableCell>
+              </TableRow>
+            ) : (
+              plans.map((plan) => (
+                <TableRow key={plan.id}>
+                  <TableCell className="font-semibold text-foreground">
+                    {plan.title}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="capitalize">
+                      {formatPlanType(plan.plan_type)}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="font-medium tabular-nums">
+                    {plan.price === 0 ? "Free" : formatCurrency(plan.price)}
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    {plan.created_at ? formatDate(plan.created_at) : "—"}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div className="inline-flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onView(plan)}
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        {isPendingTab ? "Review" : "View"}
+                      </Button>
+                      {onRequestArchive ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => onRequestArchive(plan)}
+                        >
+                          <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                          Archive
+                        </Button>
+                      ) : null}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </div>
+    </>
+  );
+}
 
 export default function AdminPlansPage() {
-  const [pendingPlans, setPendingPlans] = useState<any[]>([]);
-  const [livePlans, setLivePlans] = useState<any[]>([]);
-  const [seasonalPlans, setSeasonalPlans] = useState<any[]>([]);
+  const [pendingPlans, setPendingPlans] = useState<AdminPlanRow[]>([]);
+  const [livePlans, setLivePlans] = useState<AdminPlanRow[]>([]);
+  const [seasonalPlans, setSeasonalPlans] = useState<AdminPlanRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedPlan, setSelectedPlan] = useState<any | null>(null);
-  const [planDetails, setPlanDetails] = useState<any>(null);
-  const [detailsLoading, setDetailsLoading] = useState(false);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, 300);
 
-  const filteredPending = useMemo(
-    () =>
-      pendingPlans.filter((p) =>
-        p.title?.toLowerCase().includes(debouncedSearch.toLowerCase()),
-      ),
-    [pendingPlans, debouncedSearch],
+  const [selectedPlan, setSelectedPlan] = useState<AdminPlanRow | null>(null);
+  const [planDetails, setPlanDetails] = useState<PlanDetailRecord | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+
+  const [confirmAction, setConfirmAction] = useState<
+    | { type: "approve"; plan: AdminPlanRow }
+    | { type: "reject"; plan: AdminPlanRow }
+    | { type: "archive"; plan: AdminPlanRow }
+    | null
+  >(null);
+  const [rejectionReason, setRejectionReason] = useState(
+    "Plan does not meet marketplace standards.",
   );
+  const [submitting, setSubmitting] = useState(false);
 
-  const filteredLive = useMemo(
-    () =>
-      livePlans.filter((p) =>
-        p.title?.toLowerCase().includes(debouncedSearch.toLowerCase()),
-      ),
-    [livePlans, debouncedSearch],
-  );
+  const loadPlans = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [moderationPlans, marketplacePayload] = await Promise.all([
+        getModerationPlans(),
+        getMarketplacePlans({ page_size: 200 }),
+      ]);
 
-  const filteredSeasonal = useMemo(
-    () =>
-      seasonalPlans.filter((p) =>
-        p.title?.toLowerCase().includes(debouncedSearch.toLowerCase()),
-      ),
-    [seasonalPlans, debouncedSearch],
-  );
+      const pending: AdminPlanRow[] = (
+        Array.isArray(moderationPlans) ? moderationPlans : []
+      )
+        .filter((p: ModerationPlan) => p.status === "pending")
+        .map((p) => ({
+          id: p.id,
+          title: p.title,
+          plan_type: p.plan_type,
+          status: p.status,
+          price: Number(p.price) || 0,
+          category: p.category,
+          created_at: p.created_at,
+        }));
+      setPendingPlans(pending);
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        setLoading(true);
-        // Fetch pending plans from the moderation endpoint
-        const plans = await getModerationPlans();
-        setPendingPlans(plans.filter((p) => p.status === "pending"));
+      const approved: AdminPlanRow[] = (marketplacePayload?.results ?? []).map(
+        (p) => ({
+          id: p.id,
+          title: p.title,
+          plan_type: p.plan_type,
+          status: "approved",
+          price: Number(p.price) || 0,
+          category: p.category,
+          created_at: p.created_at,
+        }),
+      );
 
-        // Fetch approved marketplace plans
-        const marketplacePayload = await getMarketplacePlans({
-          page_size: 200,
-        });
-        const approvedPlans = marketplacePayload?.results || [];
-
-        setLivePlans(approvedPlans.filter((p) => p.category !== "seasonal"));
-        setSeasonalPlans(
-          approvedPlans.filter((p) => p.category === "seasonal"),
-        );
-      } catch (error) {
-        console.error("Failed to fetch plans", error);
-        toast.error("Failed to fetch plans");
-      } finally {
-        setLoading(false);
-      }
-    };
-    void load();
+      setLivePlans(approved.filter((p) => p.category !== "seasonal"));
+      setSeasonalPlans(approved.filter((p) => p.category === "seasonal"));
+    } catch {
+      setError("We couldn't load meal plans right now. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleViewPlan = async (plan: any) => {
+  useEffect(() => {
+    void loadPlans();
+  }, [loadPlans]);
+
+  const filterBySearch = useCallback(
+    (rows: AdminPlanRow[]) => {
+      const q = debouncedSearch.trim().toLowerCase();
+      if (!q) return rows;
+      return rows.filter((p) => (p.title || "").toLowerCase().includes(q));
+    },
+    [debouncedSearch],
+  );
+
+  const filteredPending = useMemo(
+    () => filterBySearch(pendingPlans),
+    [filterBySearch, pendingPlans],
+  );
+  const filteredLive = useMemo(
+    () => filterBySearch(livePlans),
+    [filterBySearch, livePlans],
+  );
+  const filteredSeasonal = useMemo(
+    () => filterBySearch(seasonalPlans),
+    [filterBySearch, seasonalPlans],
+  );
+
+  const handleViewPlan = async (plan: AdminPlanRow) => {
     setSelectedPlan(plan);
-    setIsModalOpen(true);
+    setPlanDetails(null);
     setDetailsLoading(true);
     try {
-      let data = null;
-      // Try admin endpoint first
+      let data: PlanDetailRecord | null = null;
       try {
-        data = await getPlanDetail(plan.id);
-      } catch (err) {
-        console.warn(
-          "Admin getPlanDetail failed, trying getMarketplacePlanDetail",
-          err,
-        );
+        data = (await getPlanDetail(plan.id)) as PlanDetailRecord;
+      } catch {
+        // Fall back to public marketplace detail when admin endpoint doesn't return live plans
       }
-
-      // Fallback/alternative to marketplace endpoint
       if (!data) {
-        data = await getMarketplacePlanDetail(plan.id);
+        data = (await getMarketplacePlanDetail(
+          plan.id,
+        )) as unknown as PlanDetailRecord;
       }
       setPlanDetails(data);
-    } catch (error) {
-      console.error("Failed to fetch plan details", error);
+    } catch {
       setPlanDetails(null);
-      toast.error("Failed to load plan details.");
+      toast.error("Could not load full plan details.");
     } finally {
       setDetailsLoading(false);
     }
   };
 
-  const handleApprovePlan = async (planId: number) => {
+  const executeConfirmedAction = async () => {
+    if (!confirmAction) return;
     setSubmitting(true);
     try {
-      await approvePlan(planId);
-
-      // Find the approved plan in pendingPlans to move it to the correct approved list immediately
-      const approvedPlan = pendingPlans.find((p) => p.id === planId);
-      setPendingPlans((prev) => prev.filter((p) => p.id !== planId));
-
-      if (approvedPlan) {
-        const updatedPlan = { ...approvedPlan, status: "approved" };
+      if (confirmAction.type === "approve") {
+        await approvePlan(confirmAction.plan.id);
+        const approvedPlan: AdminPlanRow = {
+          ...confirmAction.plan,
+          status: "approved",
+        };
+        setPendingPlans((prev) =>
+          prev.filter((p) => p.id !== confirmAction.plan.id),
+        );
         if (approvedPlan.category === "seasonal") {
-          setSeasonalPlans((prev) => [updatedPlan, ...prev]);
+          setSeasonalPlans((prev) => [approvedPlan, ...prev]);
         } else {
-          setLivePlans((prev) => [updatedPlan, ...prev]);
+          setLivePlans((prev) => [approvedPlan, ...prev]);
         }
+        setSelectedPlan(null);
+        toast.success("Plan approved and published.");
+      } else if (confirmAction.type === "reject") {
+        const reason =
+          rejectionReason.trim() || "Plan does not meet marketplace standards.";
+        await rejectPlan(confirmAction.plan.id, reason);
+        setPendingPlans((prev) =>
+          prev.filter((p) => p.id !== confirmAction.plan.id),
+        );
+        setSelectedPlan(null);
+        toast.success("Plan rejected.");
+      } else if (confirmAction.type === "archive") {
+        await archivePlan(confirmAction.plan.id);
+        setLivePlans((prev) =>
+          prev.filter((p) => p.id !== confirmAction.plan.id),
+        );
+        setSeasonalPlans((prev) =>
+          prev.filter((p) => p.id !== confirmAction.plan.id),
+        );
+        if (selectedPlan?.id === confirmAction.plan.id) {
+          setSelectedPlan(null);
+        }
+        toast.success("Plan archived.");
       }
-
-      setIsModalOpen(false);
-      setSelectedPlan(null);
-      toast.success("Plan approved successfully.");
-    } catch (error) {
-      console.error("Failed to approve plan", error);
-      toast.error("Failed to approve plan.");
+      setConfirmAction(null);
+    } catch {
+      toast.error("Action failed. Please try again.");
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleRejectPlan = async (planId: number, reason: string) => {
-    setSubmitting(true);
-    try {
-      await rejectPlan(planId, reason);
-      setPendingPlans((prev) => prev.filter((p) => p.id !== planId));
-      setIsModalOpen(false);
-      setSelectedPlan(null);
-      toast.success("Plan rejected.");
-    } catch (error) {
-      console.error("Failed to reject plan", error);
-      toast.error("Failed to reject plan.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleArchivePlan = async (planId: number) => {
-    try {
-      await archivePlan(planId);
-      setLivePlans((prev) => prev.filter((p) => p.id !== planId));
-      setSeasonalPlans((prev) => prev.filter((p) => p.id !== planId));
-      toast.success("Plan archived successfully.");
-    } catch (error) {
-      console.error("Failed to archive plan", error);
-      toast.error("Failed to archive plan.");
     }
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-10">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Plan Management</h1>
-          <p className="text-muted-foreground mt-1">
-            Review pending plans, manage live marketplace plans, and oversee
-            seasonal offerings.
-          </p>
-        </div>
-        <div className="relative w-full md:w-64">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            type="search"
-            placeholder="Search plans..."
-            className="pl-8 bg-background border-border"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-      </div>
+    <div className="mx-auto max-w-6xl space-y-6 pb-10">
+      <PageHeader
+        title="Plan Management"
+        description="Review submitted meal plans, oversee live marketplace listings, and archive outdated plans."
+        action={
+          <div className="relative w-full sm:w-64">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              placeholder="Search plans..."
+              className="pl-9"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        }
+      />
 
-      <Tabs defaultValue="pending" className="w-full">
-        <TabsList className="grid grid-cols-3 w-[480px]">
-          <TabsTrigger value="pending">Pending Plans</TabsTrigger>
-          <TabsTrigger value="live">Live Marketplace</TabsTrigger>
-          <TabsTrigger value="seasonal">Seasonal Plans</TabsTrigger>
-        </TabsList>
+      {error ? (
+        <ErrorState
+          title="Could not load plans"
+          message={error}
+          onRetry={() => void loadPlans()}
+        />
+      ) : (
+        <Tabs defaultValue="pending" className="w-full">
+          <TabsList className="grid w-full grid-cols-3 sm:max-w-lg">
+            <TabsTrigger value="pending">
+              Pending ({pendingPlans.length})
+            </TabsTrigger>
+            <TabsTrigger value="live">
+              Live ({livePlans.length})
+            </TabsTrigger>
+            <TabsTrigger value="seasonal">
+              Seasonal ({seasonalPlans.length})
+            </TabsTrigger>
+          </TabsList>
 
-        <TabsContent value="pending" className="mt-4">
-          <Card className="border-border shadow-sm overflow-hidden">
-            <CardHeader>
-              <CardTitle>Plans Awaiting Review</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Title</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Price</TableHead>
-                    <TableHead>Submitted</TableHead>
-                    <TableHead className="text-right">Action</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {loading
-                    ? Array.from({ length: 3 }).map((_, idx) => (
-                        <TableRow key={idx}>
-                          <TableCell colSpan={5}>
-                            <Skeleton className="h-8 w-full" />
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    : filteredPending.map((plan) => (
-                        <TableRow key={plan.id}>
-                          <TableCell className="font-medium">
-                            {plan.title}
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant="outline" className="capitalize">
-                              {plan.plan_type.replace("-", " ")}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>${plan.price}</TableCell>
-                          <TableCell>
-                            {new Date(plan.created_at).toLocaleDateString()}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleViewPlan(plan)}
-                            >
-                              <Eye className="w-4 h-4 mr-2" />
-                              Review
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </TabsContent>
+          <TabsContent value="pending" className="mt-4">
+            <Card className="overflow-hidden border-border shadow-xs">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">
+                  Plans Awaiting Review
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-0 sm:p-6 sm:pt-0">
+                <AdminPlansTable
+                  plans={filteredPending}
+                  loading={loading}
+                  dateColumnLabel="Submitted"
+                  emptyTitle="No pending plans"
+                  emptyDescription={
+                    search
+                      ? "No pending plans match your search."
+                      : "All submitted marketplace plans have been reviewed."
+                  }
+                  isPendingTab
+                  onView={(plan) => void handleViewPlan(plan)}
+                />
+              </CardContent>
+            </Card>
+          </TabsContent>
 
-        <TabsContent value="live" className="mt-4">
-          <Card className="border-border shadow-sm overflow-hidden">
-            <CardHeader>
-              <CardTitle>Live Marketplace Plans</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Title</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Price</TableHead>
-                    <TableHead>Published</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {loading ? (
-                    Array.from({ length: 3 }).map((_, idx) => (
-                      <TableRow key={idx}>
-                        <TableCell colSpan={5}>
-                          <Skeleton className="h-8 w-full" />
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  ) : filteredLive.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={5}
-                        className="text-center text-muted-foreground py-6"
-                      >
-                        No approved live plans found.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    filteredLive.map((plan) => (
-                      <TableRow key={plan.id}>
-                        <TableCell className="font-medium">
-                          {plan.title}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="capitalize">
-                            {plan.plan_type?.replace("-", " ") || "Public"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>${plan.price}</TableCell>
-                        <TableCell>
-                          {new Date(plan.created_at).toLocaleDateString()}
-                        </TableCell>
-                        <TableCell className="text-right space-x-2">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleViewPlan(plan)}
-                          >
-                            <Eye className="w-4 h-4 mr-2" />
-                            View
-                          </Button>
-                          <Button variant="ghost" size="sm">
-                            <Edit className="w-4 h-4 mr-2" />
-                            Edit
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-destructive hover:text-destructive"
-                            onClick={() => handleArchivePlan(plan.id)}
-                          >
-                            <Trash2 className="w-4 h-4 mr-2" />
-                            Delete
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </TabsContent>
+          <TabsContent value="live" className="mt-4">
+            <Card className="overflow-hidden border-border shadow-xs">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">
+                  Live Marketplace Plans
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-0 sm:p-6 sm:pt-0">
+                <AdminPlansTable
+                  plans={filteredLive}
+                  loading={loading}
+                  dateColumnLabel="Published"
+                  emptyTitle="No live marketplace plans"
+                  emptyDescription={
+                    search
+                      ? "No live plans match your search."
+                      : "Approved marketplace plans will appear here."
+                  }
+                  onView={(plan) => void handleViewPlan(plan)}
+                  onRequestArchive={(plan) =>
+                    setConfirmAction({ type: "archive", plan })
+                  }
+                />
+              </CardContent>
+            </Card>
+          </TabsContent>
 
-        <TabsContent value="seasonal" className="mt-4">
-          <Card className="border-border shadow-sm overflow-hidden">
-            <CardHeader>
-              <CardTitle>Seasonal Plans</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Title</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Price</TableHead>
-                    <TableHead>Published</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {loading ? (
-                    Array.from({ length: 3 }).map((_, idx) => (
-                      <TableRow key={idx}>
-                        <TableCell colSpan={5}>
-                          <Skeleton className="h-8 w-full" />
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  ) : filteredSeasonal.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={5}
-                        className="text-center text-muted-foreground py-6"
-                      >
-                        No seasonal plans found.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    filteredSeasonal.map((plan) => (
-                      <TableRow key={plan.id}>
-                        <TableCell className="font-medium">
-                          {plan.title}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="capitalize">
-                            {plan.plan_type?.replace("-", " ") || "Public"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>${plan.price}</TableCell>
-                        <TableCell>
-                          {new Date(plan.created_at).toLocaleDateString()}
-                        </TableCell>
-                        <TableCell className="text-right space-x-2">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleViewPlan(plan)}
-                          >
-                            <Eye className="w-4 h-4 mr-2" />
-                            View
-                          </Button>
-                          <Button variant="ghost" size="sm">
-                            <Edit className="w-4 h-4 mr-2" />
-                            Edit
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleArchivePlan(plan.id)}
-                          >
-                            <Archive className="w-4 h-4 mr-2" />
-                            Archive
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+          <TabsContent value="seasonal" className="mt-4">
+            <Card className="overflow-hidden border-border shadow-xs">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Seasonal Plans</CardTitle>
+              </CardHeader>
+              <CardContent className="p-0 sm:p-6 sm:pt-0">
+                <AdminPlansTable
+                  plans={filteredSeasonal}
+                  loading={loading}
+                  dateColumnLabel="Published"
+                  emptyTitle="No seasonal plans"
+                  emptyDescription={
+                    search
+                      ? "No seasonal plans match your search."
+                      : "Approved seasonal programs will appear here."
+                  }
+                  onView={(plan) => void handleViewPlan(plan)}
+                  onRequestArchive={(plan) =>
+                    setConfirmAction({ type: "archive", plan })
+                  }
+                />
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
+      )}
 
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div
-            className="bg-card rounded-lg shadow-lg max-w-4xl w-full mx-4 max-h-[90vh] overflow-y-auto border border-border"
-            data-lenis-prevent
-          >
-            <div className="flex justify-between items-center p-6 border-b border-border">
-              <h2 className="text-lg font-semibold">
-                Plan Review - {selectedPlan?.title}
-              </h2>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <X className="w-6 h-6" />
-              </button>
+      {/* Plan Review Dialog */}
+      <Dialog
+        open={selectedPlan !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedPlan(null);
+            setPlanDetails(null);
+          }
+        }}
+      >
+        <DialogContent
+          className="max-h-[90vh] max-w-3xl overflow-y-auto"
+          data-lenis-prevent
+        >
+          <DialogHeader>
+            <DialogTitle>{selectedPlan?.title || "Plan Review"}</DialogTitle>
+            <DialogDescription>
+              Inspect pricing, description, and day-by-day meal content.
+            </DialogDescription>
+          </DialogHeader>
+
+          {detailsLoading ? (
+            <div className="space-y-4 py-4">
+              <Skeleton className="h-24 w-full rounded-xl" />
+              <Skeleton className="h-44 w-full rounded-xl" />
             </div>
-            <div className="p-6">
-              {detailsLoading ? (
-                <div className="space-y-4">
-                  <Skeleton className="h-4 w-full" />
-                  <Skeleton className="h-4 w-3/4" />
-                  <Skeleton className="h-4 w-1/2" />
+          ) : planDetails ? (
+            <div className="space-y-5 py-2">
+              <dl className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-muted/20 p-4 text-sm sm:grid-cols-4">
+                <div>
+                  <dt className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Type
+                  </dt>
+                  <dd className="mt-1 font-medium capitalize text-foreground">
+                    {formatPlanType(planDetails.plan_type)}
+                  </dd>
                 </div>
-              ) : planDetails ? (
-                <div className="space-y-6">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-sm font-medium">Title</label>
-                      <p className="text-sm text-muted-foreground">
-                        {planDetails.title}
-                      </p>
-                    </div>
-                    <div>
-                      <label className="text-sm font-medium">Type</label>
-                      <p className="text-sm text-muted-foreground capitalize">
-                        {planDetails.plan_type?.replace("-", " ") ||
-                          "Public Predefined"}
-                      </p>
-                    </div>
-                    <div>
-                      <label className="text-sm font-medium">Price</label>
-                      <p className="text-sm text-muted-foreground">
-                        ${planDetails.price}
-                      </p>
-                    </div>
-                    <div>
-                      <label className="text-sm font-medium">Creator</label>
-                      <p className="text-sm text-muted-foreground">
-                        {planDetails.creator ||
-                          planDetails.nutritionist_username ||
-                          "Nutritionist"}
-                      </p>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-sm font-medium">Description</label>
-                    <p className="text-sm text-muted-foreground">
-                      {planDetails.description || "No description provided."}
-                    </p>
-                  </div>
-                  {planDetails.content_json &&
-                  Array.isArray(planDetails.content_json) ? (
-                    <div>
-                      <label className="text-sm font-medium mb-2 block">
-                        Day-by-Day Plan Content
-                      </label>
+                <div>
+                  <dt className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Price
+                  </dt>
+                  <dd className="mt-1 font-semibold tabular-nums text-foreground">
+                    {formatCurrency(Number(planDetails.price) || 0)}
+                  </dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Author
+                  </dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    {planDetails.creator ||
+                      planDetails.nutritionist_username ||
+                      "Nutritionist"}
+                  </dd>
+                </div>
+                <div className="col-span-2 border-t border-border pt-3 sm:col-span-4">
+                  <dt className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Description
+                  </dt>
+                  <dd className="mt-1 text-muted-foreground">
+                    {planDetails.description || "No description provided."}
+                  </dd>
+                </div>
+              </dl>
+
+              {Array.isArray(planDetails.content_json) &&
+              planDetails.content_json.length > 0 ? (
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    Day-by-Day Plan Content
+                  </h3>
+                  <div
+                    className="max-h-80 space-y-4 overflow-y-auto rounded-xl border border-border bg-muted/30 p-4"
+                    data-lenis-prevent
+                  >
+                    {planDetails.content_json.map((day) => (
                       <div
-                        className="space-y-4 max-h-80 overflow-y-auto bg-muted p-4 rounded-md"
-                        data-lenis-prevent
+                        key={day.day_index}
+                        className="border-b border-border pb-3 last:border-b-0 last:pb-0"
                       >
-                        {planDetails.content_json.map((day: any) => (
-                          <div
-                            key={day.day_index}
-                            className="border-b border-border pb-3 last:border-b-0 last:pb-0"
-                          >
-                            <h4 className="font-bold text-sm text-foreground">
-                              Day {day.day_index + 1}
-                            </h4>
-                            {day.instructions && (
-                              <p className="text-xs text-muted-foreground mt-1 mb-2 italic">
-                                Instructions: {day.instructions}
-                              </p>
-                            )}
-                            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-2">
-                              {day.breakfast && (
-                                <div className="bg-background/50 p-2 rounded text-xs">
-                                  <span className="font-semibold block text-primary">
-                                    Breakfast
+                        <h4 className="text-sm font-semibold text-foreground">
+                          Day {day.day_index + 1}
+                        </h4>
+                        {day.instructions ? (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {day.instructions}
+                          </p>
+                        ) : null}
+                        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                          {(
+                            [
+                              ["Breakfast", day.breakfast],
+                              ["Lunch", day.lunch],
+                              ["Dinner", day.dinner],
+                              ["Snacks", day.snacks],
+                            ] as const
+                          ).map(([label, meal]) =>
+                            meal?.name ? (
+                              <div
+                                key={label}
+                                className="rounded-lg border border-border bg-card p-2.5 text-xs"
+                              >
+                                <span className="block font-semibold text-brand">
+                                  {label}
+                                </span>
+                                <span className="mt-0.5 block text-foreground">
+                                  {meal.name}
+                                </span>
+                                {meal.calories ? (
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {meal.calories} kcal
                                   </span>
-                                  <span className="text-muted-foreground truncate block">
-                                    {day.breakfast.name}
-                                  </span>
-                                  {day.breakfast.calories && (
-                                    <span className="text-[10px] text-muted-foreground">
-                                      {day.breakfast.calories} kcal
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              {day.lunch && (
-                                <div className="bg-background/50 p-2 rounded text-xs">
-                                  <span className="font-semibold block text-primary">
-                                    Lunch
-                                  </span>
-                                  <span className="text-muted-foreground truncate block">
-                                    {day.lunch.name}
-                                  </span>
-                                  {day.lunch.calories && (
-                                    <span className="text-[10px] text-muted-foreground">
-                                      {day.lunch.calories} kcal
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              {day.dinner && (
-                                <div className="bg-background/50 p-2 rounded text-xs">
-                                  <span className="font-semibold block text-primary">
-                                    Dinner
-                                  </span>
-                                  <span className="text-muted-foreground truncate block">
-                                    {day.dinner.name}
-                                  </span>
-                                  {day.dinner.calories && (
-                                    <span className="text-[10px] text-muted-foreground">
-                                      {day.dinner.calories} kcal
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              {day.snacks && (
-                                <div className="bg-background/50 p-2 rounded text-xs">
-                                  <span className="font-semibold block text-primary">
-                                    Snacks
-                                  </span>
-                                  <span className="text-muted-foreground truncate block">
-                                    {day.snacks.name}
-                                  </span>
-                                  {day.snacks.calories && (
-                                    <span className="text-[10px] text-muted-foreground">
-                                      {day.snacks.calories} kcal
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
+                                ) : null}
+                              </div>
+                            ) : null,
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <label className="text-sm font-medium">Content</label>
-                      <div
-                        className="text-sm text-muted-foreground bg-muted p-4 rounded-md max-h-60 overflow-y-auto"
-                        data-lenis-prevent
-                      >
-                        {planDetails.content ||
-                          "No plan content details available."}
-                      </div>
-                    </div>
-                  )}
-                  {selectedPlan?.status === "pending" && (
-                    <div className="flex justify-end space-x-3 pt-4 border-t">
-                      <Button
-                        variant="outline"
-                        onClick={() =>
-                          handleRejectPlan(
-                            selectedPlan.id,
-                            "Plan does not meet marketplace standards.",
-                          )
-                        }
-                        disabled={submitting}
-                      >
-                        <X className="w-4 h-4 mr-2" />
-                        Reject
-                      </Button>
-                      <Button
-                        onClick={() => handleApprovePlan(selectedPlan.id)}
-                        disabled={submitting}
-                      >
-                        <Check className="w-4 h-4 mr-2" />
-                        Approve
-                      </Button>
-                    </div>
-                  )}
+                    ))}
+                  </div>
                 </div>
               ) : (
-                <p className="text-muted-foreground">
-                  Failed to load plan details.
-                </p>
+                <div className="rounded-xl border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
+                  {planDetails.content || "No structured meal content available."}
+                </div>
               )}
             </div>
+          ) : (
+            <p className="py-6 text-sm text-muted-foreground">
+              Failed to load plan details.
+            </p>
+          )}
+
+          <DialogFooter className="gap-2 border-t border-border pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setSelectedPlan(null);
+                setPlanDetails(null);
+              }}
+            >
+              Close
+            </Button>
+            {selectedPlan?.status === "pending" ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  disabled={submitting || detailsLoading}
+                  onClick={() => {
+                    setRejectionReason(
+                      "Plan does not meet marketplace standards.",
+                    );
+                    setConfirmAction({ type: "reject", plan: selectedPlan });
+                  }}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                  Reject
+                </Button>
+                <Button
+                  type="button"
+                  disabled={submitting || detailsLoading}
+                  onClick={() =>
+                    setConfirmAction({ type: "approve", plan: selectedPlan })
+                  }
+                >
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  Approve
+                </Button>
+              </>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Approve / Reject / Archive Confirmation */}
+      <ConfirmDialog
+        open={confirmAction !== null}
+        onOpenChange={(open) => {
+          if (!open && !submitting) setConfirmAction(null);
+        }}
+        title={
+          confirmAction?.type === "approve"
+            ? "Approve and publish plan?"
+            : confirmAction?.type === "reject"
+              ? "Reject submitted plan?"
+              : "Archive marketplace plan?"
+        }
+        description={
+          confirmAction?.type === "approve"
+            ? `"${confirmAction.plan.title}" will become visible to clients on the SVMB marketplace.`
+            : confirmAction?.type === "reject"
+              ? `Provide feedback for why "${confirmAction.plan.title}" was not approved.`
+              : `Archiving "${confirmAction?.plan.title ?? "this plan"}" removes it from the public marketplace.`
+        }
+        confirmLabel={
+          confirmAction?.type === "approve"
+            ? "Approve Plan"
+            : confirmAction?.type === "reject"
+              ? "Reject Plan"
+              : "Archive Plan"
+        }
+        variant={
+          confirmAction?.type === "approve" ? "default" : "destructive"
+        }
+        isLoading={submitting}
+        onConfirm={() => void executeConfirmedAction()}
+      >
+        {confirmAction?.type === "reject" ? (
+          <div className="space-y-2 pt-2">
+            <Label htmlFor="plan-reject-reason">Rejection Reason</Label>
+            <Textarea
+              id="plan-reject-reason"
+              rows={3}
+              value={rejectionReason}
+              onChange={(e) => setRejectionReason(e.target.value)}
+              placeholder="Explain what the nutritionist should update..."
+            />
           </div>
-        </div>
-      )}
+        ) : null}
+      </ConfirmDialog>
     </div>
   );
 }

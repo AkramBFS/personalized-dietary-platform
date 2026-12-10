@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Check, Eye, Flag, Trash2, XCircle } from "lucide-react";
 import { toast } from "sonner";
-import { getUserFacingErrorMessage } from "@/lib/errorMessages";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -14,276 +14,441 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Eye, Check, X, AlertCircle } from "lucide-react";
 import {
-  getModerationPosts,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { TableSkeletonRows } from "@/components/ui/TableSkeleton";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { getUserFacingErrorMessage } from "@/lib/errorMessages";
+import { formatDate } from "@/lib/formatters";
+import {
   approvePost,
-  rejectPost,
   deletePost,
+  getModerationPosts,
+  rejectPost,
   type ModerationPost,
 } from "@/lib/admin";
 import { resolveApiUrl } from "@/lib/api";
+
+type StatusFilter = "all" | "draft" | "approved" | "rejected";
+
+function postStatusMeta(status: ModerationPost["status"]): {
+  label: string;
+  tone: "warning" | "success" | "danger";
+} {
+  if (status === "approved") return { label: "Approved", tone: "success" };
+  if (status === "rejected") return { label: "Rejected", tone: "danger" };
+  return { label: "Pending", tone: "warning" };
+}
 
 export default function AdminModerationPage() {
   const [posts, setPosts] = useState<ModerationPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedPost, setSelectedPost] = useState<ModerationPost | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
-  const loadPosts = async () => {
+  const [selectedPost, setSelectedPost] = useState<ModerationPost | null>(null);
+  const [postToDelete, setPostToDelete] = useState<ModerationPost | null>(null);
+  const [activeAction, setActiveAction] = useState<
+    "approve" | "reject" | "delete" | null
+  >(null);
+
+  const loadPosts = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const data = await getModerationPosts();
-      setPosts(data);
+      setPosts(Array.isArray(data) ? data : []);
     } catch (err: unknown) {
-      console.error("Failed to load posts", err);
-      setError("Failed to load posts. Please try again.");
-      toast.error(getUserFacingErrorMessage(err, "Failed to load posts."));
+      const msg = getUserFacingErrorMessage(
+        err,
+        "We couldn't load community posts. Please try again.",
+      );
+      setError(msg);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void loadPosts();
-  }, []);
+  }, [loadPosts]);
 
-  // FIXED: No longer calls API. Uses the post data already available in state.
-  const handleViewPost = (post: ModerationPost) => {
-    setSelectedPost(post);
-    setIsModalOpen(true);
-  };
+  const filteredPosts = useMemo(() => {
+    if (statusFilter === "all") return posts;
+    return posts.filter((p) => p.status === statusFilter);
+  }, [posts, statusFilter]);
 
   const handleApprovePost = async (postId: number) => {
-    setSubmitting(true);
+    setActiveAction("approve");
     try {
       await approvePost(postId);
       setPosts((prev) =>
-        prev.map((p) => (p.id === postId ? { ...p, status: "approved" } : p)),
+        prev.map((p) =>
+          p.id === postId ? { ...p, status: "approved", is_approved: true } : p,
+        ),
       );
-      setIsModalOpen(false);
       setSelectedPost(null);
-      toast.success("Post approved successfully.");
-    } catch (error: unknown) {
-      console.error("Failed to approve post", error);
-      toast.error(getUserFacingErrorMessage(error, "Failed to approve post."));
+      toast.success("Post approved and published.");
+    } catch (err: unknown) {
+      toast.error(getUserFacingErrorMessage(err, "Failed to approve post."));
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   };
 
   const handleRejectPost = async (postId: number) => {
-    setSubmitting(true);
+    setActiveAction("reject");
     try {
       await rejectPost(postId);
       setPosts((prev) =>
-        prev.map((p) => (p.id === postId ? { ...p, status: "rejected" } : p)),
+        prev.map((p) =>
+          p.id === postId ? { ...p, status: "rejected", is_approved: false } : p,
+        ),
       );
-      setIsModalOpen(false);
       setSelectedPost(null);
-      toast.success("Post rejected.");
-    } catch (error: unknown) {
-      console.error("Failed to reject post", error);
-      toast.error(getUserFacingErrorMessage(error, "Failed to reject post."));
+      toast.success("Post hidden from community feed.");
+    } catch (err: unknown) {
+      toast.error(getUserFacingErrorMessage(err, "Failed to reject post."));
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   };
 
-  const handleDeletePost = async (postId: number) => {
-    setSubmitting(true);
+  const confirmDeletePost = async () => {
+    if (!postToDelete) return;
+    setActiveAction("delete");
     try {
-      await deletePost(postId);
-      setPosts((prev) => prev.filter((p) => p.id !== postId));
-      setIsModalOpen(false);
-      setSelectedPost(null);
-      toast.success("Post deleted successfully.");
-    } catch (error: unknown) {
-      console.error("Failed to delete post", error);
-      toast.error(getUserFacingErrorMessage(error, "Failed to delete post."));
+      await deletePost(postToDelete.id);
+      setPosts((prev) => prev.filter((p) => p.id !== postToDelete.id));
+      if (selectedPost?.id === postToDelete.id) setSelectedPost(null);
+      setPostToDelete(null);
+      toast.success("Post permanently deleted.");
+    } catch (err: unknown) {
+      toast.error(getUserFacingErrorMessage(err, "Failed to delete post."));
     } finally {
-      setSubmitting(false);
+      setActiveAction(null);
     }
   };
+
+  const isBusy = activeAction !== null;
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-10">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">
-          Content Moderation
-        </h1>
-        <p className="text-muted-foreground mt-1">
-          Review community posts for policy compliance.
-        </p>
+    <div className="mx-auto max-w-6xl space-y-6 pb-10">
+      <PageHeader
+        title="Content Moderation"
+        description="Approve, hide, or permanently remove user-submitted community posts."
+      />
+
+      <div
+        className="flex flex-wrap gap-1.5"
+        role="tablist"
+        aria-label="Filter posts by moderation status"
+      >
+        {(
+          [
+            { id: "all", label: `All (${posts.length})` },
+            {
+              id: "draft",
+              label: `Pending (${posts.filter((p) => p.status === "draft").length})`,
+            },
+            {
+              id: "approved",
+              label: `Approved (${posts.filter((p) => p.status === "approved").length})`,
+            },
+            {
+              id: "rejected",
+              label: `Rejected (${posts.filter((p) => p.status === "rejected").length})`,
+            },
+          ] as const
+        ).map((tab) => {
+          const active = statusFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setStatusFilter(tab.id)}
+              className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                active
+                  ? "border-brand bg-brand text-brand-foreground"
+                  : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {error && (
-        <Card className="border-destructive/30 bg-destructive/10">
-          <CardContent className="py-4 flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-destructive mt-0.5 flex-shrink-0" />
-            <div className="flex-1">
-              <p className="text-sm font-medium text-destructive">{error}</p>
-              <Button
-                size="sm"
-                variant="outline"
-                className="mt-2"
-                onClick={() => void loadPosts()}
-              >
-                Try again
-              </Button>
+      {error ? (
+        <ErrorState
+          title="Could not load moderation queue"
+          message={error}
+          onRetry={() => void loadPosts()}
+        />
+      ) : (
+        <Card className="overflow-hidden border-border shadow-xs">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Community Posts</CardTitle>
+          </CardHeader>
+
+          <CardContent className="p-0 sm:p-6 sm:pt-0">
+            {/* Mobile Cards */}
+            <div className="divide-y divide-border md:hidden">
+              {loading ? (
+                <div className="space-y-3 p-4">
+                  {[1, 2, 3].map((i) => (
+                    <Skeleton key={i} className="h-28 w-full rounded-xl" />
+                  ))}
+                </div>
+              ) : filteredPosts.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={<Flag className="h-6 w-6" aria-hidden="true" />}
+                    title="No posts to moderate"
+                    description="Community posts matching this filter will appear here."
+                  />
+                </div>
+              ) : (
+                filteredPosts.map((post) => {
+                  const meta = postStatusMeta(post.status);
+                  return (
+                    <div key={post.id} className="space-y-3 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-foreground">
+                            @{post.author_username}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatDate(post.created_at)}
+                          </p>
+                        </div>
+                        <StatusBadge
+                          status={post.status}
+                          label={meta.label}
+                          tone={meta.tone}
+                        />
+                      </div>
+                      <p className="line-clamp-2 text-sm text-muted-foreground">
+                        {post.content}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                        onClick={() => setSelectedPost(post)}
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        Review Post
+                      </Button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead>Content Preview</TableHead>
+                    <TableHead>Author</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Posted</TableHead>
+                    <TableHead className="text-right">Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {loading ? (
+                    <TableSkeletonRows columns={5} rows={5} />
+                  ) : filteredPosts.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="py-10">
+                        <EmptyState
+                          icon={<Flag className="h-6 w-6" aria-hidden="true" />}
+                          title="No posts to moderate"
+                          description="Community submissions matching this status will appear here."
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredPosts.map((post) => {
+                      const meta = postStatusMeta(post.status);
+                      return (
+                        <TableRow key={post.id}>
+                          <TableCell className="max-w-md truncate font-medium text-foreground">
+                            {post.content}
+                          </TableCell>
+                          <TableCell className="text-sm text-muted-foreground">
+                            @{post.author_username}
+                          </TableCell>
+                          <TableCell>
+                            <StatusBadge
+                              status={post.status}
+                              label={meta.label}
+                              tone={meta.tone}
+                            />
+                          </TableCell>
+                          <TableCell className="text-sm text-muted-foreground">
+                            {formatDate(post.created_at)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setSelectedPost(post)}
+                            >
+                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              Review
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
             </div>
           </CardContent>
         </Card>
       )}
 
-      <Card className="border-border shadow-sm overflow-hidden">
-        <CardHeader>
-          <CardTitle>Community Posts</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {loading ? (
-            <Table>{/* Skeleton logic stays same... */}</Table>
-          ) : posts.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-              <AlertCircle className="w-12 h-12 text-muted-foreground/30 mb-3" />
-              <p className="text-foreground font-medium">
-                No posts to moderate
-              </p>
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Content Preview</TableHead>
-                  <TableHead>Author</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Posted</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {posts.map((post) => (
-                  <TableRow key={post.id}>
-                    <TableCell className="font-medium max-w-xs truncate">
-                      {post.content}
-                    </TableCell>
-                    <TableCell>{post.author_username}</TableCell>
-                    <TableCell>
-                      <Badge
-                        variant="outline"
-                        className={
-                          post.status === "approved"
-                            ? "text-primary border-primary/30"
-                            : post.status === "rejected"
-                              ? "text-destructive border-destructive/30"
-                              : "text-amber-600 border-amber-300"
-                        }
-                      >
-                        {post.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      {new Date(post.created_at).toLocaleDateString()}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleViewPost(post)}
-                      >
-                        <Eye className="w-4 h-4 mr-2" />
-                        Review
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+      {/* Post Review Dialog */}
+      <Dialog
+        open={selectedPost !== null}
+        onOpenChange={(open) => {
+          if (!open && !isBusy) setSelectedPost(null);
+        }}
+      >
+        <DialogContent
+          className="max-h-[90vh] max-w-2xl overflow-y-auto"
+          data-lenis-prevent
+        >
+          <DialogHeader>
+            <DialogTitle>Post Review</DialogTitle>
+            <DialogDescription>
+              Review full post text and any attached image before taking action.
+            </DialogDescription>
+          </DialogHeader>
 
-      {isModalOpen && selectedPost && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div
-            className="bg-card rounded-lg shadow-lg max-w-4xl w-full mx-4 max-h-[90vh] overflow-y-auto border border-border"
-            data-lenis-prevent
-          >
-            <div className="flex justify-between items-center p-6 border-b border-border">
-              <h2 className="text-lg font-semibold">Post Review</h2>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <X className="w-6 h-6" />
-              </button>
-            </div>
-            <div className="p-6">
-              <div className="space-y-6">
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="text-sm font-medium">Author</label>
-                    <p className="text-sm text-muted-foreground">
-                      {selectedPost.author_username}
-                    </p>
-                  </div>
-                  <div>
-                    <label className="text-sm font-medium">Posted</label>
-                    <p className="text-sm text-muted-foreground">
-                      {new Date(selectedPost.created_at).toLocaleDateString()}
-                    </p>
-                  </div>
+          {selectedPost ? (
+            <div className="space-y-5 py-2">
+              <dl className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-muted/20 p-4 text-sm">
+                <div>
+                  <dt className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Author
+                  </dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    @{selectedPost.author_username}
+                  </dd>
                 </div>
                 <div>
-                  <label className="text-sm font-medium">Content</label>
-                  <div className="text-sm text-muted-foreground bg-muted p-4 rounded-md whitespace-pre-wrap">
-                    {selectedPost.content}
-                  </div>
-                  {selectedPost.image_url && (
-                    <div className="mt-4">
-                      <label className="text-sm font-medium block mb-2">
-                        Attached Image
-                      </label>
-                      <img
-                        src={resolveApiUrl(selectedPost.image_url)}
-                        alt="Post Attachment"
-                        className="max-h-96 rounded-lg object-contain border border-border"
-                      />
-                    </div>
-                  )}
+                  <dt className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Posted
+                  </dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    {formatDate(selectedPost.created_at)}
+                  </dd>
                 </div>
-                <div className="flex justify-end space-x-3 pt-4 border-t">
-                  <Button
-                    variant="outline"
-                    onClick={() => handleDeletePost(selectedPost.id)}
-                    disabled={submitting}
-                    className="text-destructive hover:bg-destructive/10"
-                  >
-                    Delete
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => handleRejectPost(selectedPost.id)}
-                    disabled={submitting}
-                  >
-                    Hide/Reject
-                  </Button>
-                  <Button
-                    onClick={() => handleApprovePost(selectedPost.id)}
-                    disabled={submitting || selectedPost.status === "approved"}
-                  >
-                    <Check className="w-4 h-4 mr-2" />
-                    Approve
-                  </Button>
+              </dl>
+
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Post Content
+                </h3>
+                <div className="whitespace-pre-wrap rounded-xl border border-border bg-muted/30 p-4 text-sm leading-relaxed text-foreground">
+                  {selectedPost.content}
                 </div>
               </div>
+
+              {selectedPost.image_url ? (
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Attached Image
+                  </h3>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={resolveApiUrl(selectedPost.image_url)}
+                    alt="User post attachment"
+                    className="max-h-80 w-auto rounded-xl border border-border object-contain"
+                  />
+                </div>
+              ) : null}
             </div>
-          </div>
-        </div>
-      )}
+          ) : null}
+
+          <DialogFooter className="flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:justify-between">
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={isBusy || !selectedPost}
+              onClick={() => {
+                if (selectedPost) setPostToDelete(selectedPost);
+              }}
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              Delete Permanently
+            </Button>
+
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={
+                  isBusy || !selectedPost || selectedPost.status === "rejected"
+                }
+                isLoading={activeAction === "reject"}
+                onClick={() =>
+                  selectedPost && void handleRejectPost(selectedPost.id)
+                }
+              >
+                <XCircle className="h-4 w-4" aria-hidden="true" />
+                Hide / Reject
+              </Button>
+              <Button
+                type="button"
+                disabled={
+                  isBusy || !selectedPost || selectedPost.status === "approved"
+                }
+                isLoading={activeAction === "approve"}
+                onClick={() =>
+                  selectedPost && void handleApprovePost(selectedPost.id)
+                }
+              >
+                <Check className="h-4 w-4" aria-hidden="true" />
+                Approve
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={postToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && activeAction !== "delete") setPostToDelete(null);
+        }}
+        title="Permanently delete community post?"
+        description="This removes the post and its comments permanently. This action cannot be undone."
+        confirmLabel="Delete Permanently"
+        variant="destructive"
+        isLoading={activeAction === "delete"}
+        onConfirm={() => void confirmDeletePost()}
+      />
     </div>
   );
 }
