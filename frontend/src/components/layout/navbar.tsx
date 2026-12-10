@@ -1,109 +1,107 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Calendar,
+  Camera,
+  ChevronDown,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  Sparkles,
+  Store,
+  Users,
+  Video,
+} from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { cn } from "@/lib/utils";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { useGSAP } from "@gsap/react";
-import { Store } from "lucide-react";
-
-if (typeof window !== "undefined") {
-  gsap.registerPlugin(ScrollTrigger);
-}
-
 import { Button } from "@/components/ui/Button";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { UserProfileDropdown } from "@/components/dashboard/shared/UserProfileDropdown";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import { getProfileIdentity, CurrentProfileIdentity } from "@/lib/profile";
 import { clearAuthSession } from "@/lib/auth";
-import {
-  Popover,
-  PopoverButton,
-  PopoverGroup,
-  PopoverPanel,
-  Dialog,
-  DialogPanel,
-  Disclosure,
-} from "@headlessui/react";
-import {
-  ChevronDownIcon,
-  Bars3Icon,
-  XMarkIcon,
-  CalculatorIcon,
-  UserGroupIcon,
-  SparklesIcon,
-  BookOpenIcon,
-  UsersIcon,
-  InformationCircleIcon,
-} from "@heroicons/react/24/outline";
+import { BRAND_NAME } from "@/lib/brand";
 
-const services = [
+const SERVICE_ITEMS = [
   {
     name: "AI Calorie Estimation",
-    description: "Get instant nutritional insights from your food photos.",
-    href: "/services#ai-calorie-estimation",
-    icon: CalculatorIcon,
+    description: "Photo-based calorie and macro breakdown in seconds.",
+    href: "/services/ai-calorie-estimation",
+    icon: Camera,
   },
   {
-    name: "Online Consultation",
-    description: "Connect with certified nutritionists from anywhere.",
-    href: "/services#online-consultation",
-    icon: UserGroupIcon,
+    name: "Online Consultations",
+    description: "1-on-1 video sessions with certified nutritionists.",
+    href: "/consultations",
+    icon: Video,
   },
   {
     name: "Personalized Plans",
-    description: "Custom meal and nutrition plans tailored to your goals.",
-    href: "/services#personalized-plans",
-    icon: SparklesIcon,
+    description: "Custom multi-day nutrition programs built around your profile.",
+    href: "/services/personalized-plans",
+    icon: Sparkles,
   },
   {
-    name: "Plan marketplace",
-    description: "Specialized guides by certified nutritionists.",
-    href: "/services#plan-marketplace",
+    name: "Plan Marketplace",
+    description: "Ready-to-follow protocols authored by verified practitioners.",
+    href: "/marketplace",
     icon: Store,
+  },
+  {
+    name: "Seasonal Programs",
+    description: "Structured plans for Ramadan fasting and seasonal shifts.",
+    href: "/services/seasonal-programs",
+    icon: Calendar,
   },
 ];
 
-const mainNav = [
-  { name: "Subscriptions", href: "/subscription", icon: InformationCircleIcon },
-  { name: "Blog", href: "/blog", icon: BookOpenIcon },
-  { name: "Community", href: "/community", icon: UsersIcon },
-  { name: "About", href: "/about", icon: InformationCircleIcon },
+const DIRECT_NAV_ITEMS = [
+  { name: "Marketplace", href: "/marketplace" },
+  { name: "Consultations", href: "/consultations" },
+  { name: "Pricing", href: "/subscription" },
+  { name: "Blog", href: "/blog" },
+  { name: "Community", href: "/community" },
+  { name: "About", href: "/about" },
 ];
 
-export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [isScrolled, setIsScrolled] = useState(false);
+function getDashboardPath(role: string): string {
+  if (role === "high_admin") return "/admin";
+  if (role === "nutritionist") return "/nutritionist";
+  return "/client";
+}
 
+export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
+  const pathname = usePathname() || "/";
+  const router = useRouter();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [servicesOpen, setServicesOpen] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [profileIdentity, setProfileIdentity] =
     useState<CurrentProfileIdentity | null>(null);
-  const headerRef = useRef<HTMLElement>(null);
-  const headerTopRef = useRef<HTMLElement>(null);
-
-  useGSAP(
-    () => {
-      if (!isLanding || !headerTopRef.current) return;
-      gsap.to(headerTopRef.current, {
-        yPercent: -100,
-        autoAlpha: 0,
-        scrollTrigger: {
-          trigger: document.body,
-          start: "top top",
-          end: "200px top",
-          scrub: 0.5,
-        },
-      });
-    },
-    { scope: headerTopRef, dependencies: [isLanding] },
-  );
 
   useEffect(() => {
     const handleScroll = () => {
-      setIsScrolled(window.scrollY > 50);
+      setIsScrolled(window.scrollY > 24);
     };
-    window.addEventListener("scroll", handleScroll);
+    handleScroll();
+    window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
@@ -117,455 +115,339 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [pathname]);
 
-  useGSAP(
-    () => {
-      // Set to hidden by default so it doesn't flash over the hero video
-      gsap.set(headerRef.current, { yPercent: -100, autoAlpha: 0 });
+  const isRouteActive = (href: string) =>
+    pathname === href || pathname.startsWith(`${href}/`);
 
-      const unifiedSection =
-        document.querySelector("#hero-unified-section") ||
-        document.querySelector("#ai-scan-section") ||
-        document.querySelector("section[id*='hero']");
+  const isServicesActive = pathname === "/services" || pathname.startsWith("/services/");
 
-      if (unifiedSection) {
-        ScrollTrigger.create({
-          trigger: unifiedSection,
-          start: "top top",
-          end: "+=5200",
-          invalidateOnRefresh: true,
-          // Only show when the hero section ends
-          onLeave: () => {
-            gsap.to(headerRef.current, {
-              yPercent: 0,
-              autoAlpha: 1,
-              duration: 0.4,
-              ease: "power2.out",
-            });
-          },
-          // Hide again if the user scrolls back up into the hero section
-          onEnterBack: () => {
-            gsap.to(headerRef.current, {
-              yPercent: -100,
-              autoAlpha: 0,
-              duration: 0.3,
-              ease: "power2.in",
-            });
-          },
-        });
-      } else {
-        // Fallback: If this component is rendered on a page WITHOUT a hero section, show it immediately.
-        gsap.to(headerRef.current, {
-          yPercent: 0,
-          autoAlpha: 1,
-          duration: 0.4,
-        });
-      }
-    },
-    { scope: headerRef },
-  );
+  const handleMobileLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await clearAuthSession(true);
+      setProfileIdentity(null);
+      setMobileMenuOpen(false);
+      router.push("/login");
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
 
   return (
-    <>
-      {/* STATE A: INITIAL EPHEMERAL HEADER (Landing page only, scrubs out over 200px) */}
-      {isLanding && (
-        <header
-          ref={headerTopRef}
-          className="fixed top-0 left-0 w-full z-50 transition-colors duration-300 pointer-events-none"
-        >
-          <nav className="w-full flex justify-center pointer-events-none">
-            <div className="pointer-events-auto transition-all duration-500 ease-in-out flex items-center w-full rounded-none px-6 py-3 border border-transparent bg-transparent">
-              <div className="mx-auto w-full max-w-7xl">
-                <div className="flex items-center justify-between">
-                  {/* LOGO */}
-                  <div className="flex lg:flex-1">
-                    <Link href="/" className="flex items-center space-x-3">
-                      <Logo />
-                    </Link>
-                  </div>
-
-                  {/* MOBILE MENU BUTTON */}
-                  <div className="flex lg:hidden">
-                    <button
-                      type="button"
-                      onClick={() => setMobileMenuOpen(true)}
-                      className="-m-2.5 inline-flex items-center justify-center rounded-md p-2.5 text-foreground hover:text-emerald-300 focus:outline-none"
-                    >
-                      <Bars3Icon className="size-7" />
-                    </button>
-                  </div>
-
-                  {/* DESKTOP NAV */}
-                  <PopoverGroup className="hidden lg:flex lg:gap-x-8 lg:items-center">
-                    <Popover className="relative">
-                      <PopoverButton className="flex items-center gap-x-1 text-sm font-medium uppercase tracking-[0.025em] text-foreground hover:text-emerald-300 transition-colors outline-none focus:outline-none focus:ring-0">
-                        Services
-                        <ChevronDownIcon className="size-4 transition-transform group-data-[open]:rotate-180" />
-                      </PopoverButton>
-
-                      <PopoverPanel
-                        transition
-                        className="absolute -left-8 top-full z-10 mt-3 w-screen max-w-md rounded-3xl bg-card/95 backdrop-blur-md border border-border shadow-2xl transition"
-                      >
-                        <div className="p-3">
-                          {services.map((item) => (
-                            <div
-                              key={item.name}
-                              className="flex items-center gap-x-6 rounded-2xl p-4 hover:bg-accent transition"
-                            >
-                              <div className="flex size-11 items-center justify-center rounded-lg bg-secondary">
-                                <item.icon className="size-6 text-foreground" />
-                              </div>
-                              <div>
-                                <Link
-                                  href={item.href}
-                                  className="font-semibold text-foreground"
-                                >
-                                  {item.name}
-                                </Link>
-                                <p className="text-sm text-muted-foreground">
-                                  {item.description}
-                                </p>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </PopoverPanel>
-                    </Popover>
-
-                    {mainNav.map((item) => (
-                      <Link
-                        key={item.name}
-                        href={item.href}
-                        className="text-sm font-medium uppercase tracking-[0.025em] text-foreground hover:text-emerald-300 transition-colors"
-                      >
-                        {item.name}
-                      </Link>
-                    ))}
-                  </PopoverGroup>
-
-                  {/* RIGHT SIDE ACTIONS */}
-                  <div className="hidden lg:flex lg:flex-1 lg:justify-end lg:items-center lg:gap-x-4">
-                    {profileIdentity ? (
-                      <UserProfileDropdown
-                        user={{
-                          username: profileIdentity.username,
-                          email: profileIdentity.email,
-                          avatarUrl: profileIdentity.avatarUrl,
-                        }}
-                        role={profileIdentity.role}
-                      />
-                    ) : (
-                      <>
-                        <Button
-                          key="login-btn-top"
-                          variant="ghost"
-                          className="animate-in fade-in zoom-in duration-300 text-foreground hover:text-emerald-300"
-                          asChild
-                        >
-                          <Link href="/login">Login</Link>
-                        </Button>
-                        <Button
-                          key="signup-btn-top"
-                          asChild
-                          className="animate-in fade-in zoom-in duration-300 shadow-sm bg-button-primary text-button-primary-foreground hover:bg-button-primary/90"
-                        >
-                          <Link href="/register">Sign Up</Link>
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </nav>
-        </header>
+    <header
+      className={cn(
+        "fixed top-0 inset-x-0 z-50 transition-all duration-200",
+        isScrolled
+          ? "border-b border-border/80 bg-background/90 backdrop-blur-md shadow-xs"
+          : isLanding
+          ? "border-b border-transparent bg-gradient-to-b from-background/85 via-background/45 to-transparent"
+          : "border-b border-border/50 bg-background/80 backdrop-blur-md"
       )}
-
-      {/* STATE B: PERSISTENT FLOATING GLASS PILL */}
-      <header
-        ref={headerRef}
-        className="fixed top-0 left-0 w-full z-50 transition-colors duration-300 pointer-events-none"
+    >
+      <nav
+        aria-label={`${BRAND_NAME} main navigation`}
+        className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8"
       >
-        <nav className="w-full flex justify-center pointer-events-none">
-          <div
-            className={cn(
-              "pointer-events-auto transition-all duration-500 ease-in-out backdrop-blur-md flex items-center",
-              isScrolled
-                ? "w-full lg:w-[75vw] rounded-none lg:rounded-full px-6 py-2 shadow-xl bg-white/80 dark:bg-white/10 border border-border/30 dark:border-transparent"
-                : "w-full rounded-none px-6 py-3 border border-transparent bg-transparent",
-            )}
-          >
-            <div className="mx-auto w-full max-w-7xl">
-              <div className="flex items-center justify-between">
-                {/* LOGO */}
-                <div className="flex lg:flex-1">
-                  <Link href="/" className="flex items-center space-x-3">
+        {/* Brand Logo */}
+        <Link
+          href="/"
+          aria-label={`${BRAND_NAME} home`}
+          className="flex shrink-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Logo />
+        </Link>
+
+        {/* Desktop Navigation */}
+        <div className="hidden lg:flex lg:items-center lg:gap-1">
+          <DropdownMenu open={servicesOpen} onOpenChange={setServicesOpen}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
+                  isServicesActive
+                    ? "bg-accent text-accent-foreground font-semibold"
+                    : "text-foreground/85 hover:bg-accent/60 hover:text-foreground"
+                )}
+                aria-expanded={servicesOpen}
+              >
+                <span>Services</span>
+                <ChevronDown
+                  className={cn(
+                    "size-4 transition-transform duration-150",
+                    servicesOpen && "rotate-180"
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              sideOffset={8}
+              className="w-[340px] rounded-xl border border-border bg-card p-2 shadow-xl"
+            >
+              <DropdownMenuItem asChild className="rounded-lg p-2.5 cursor-pointer">
+                <Link
+                  href="/services"
+                  onClick={() => setServicesOpen(false)}
+                  className="flex items-center gap-3 w-full"
+                >
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                    <LayoutGrid className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-foreground">All Services</p>
+                    <p className="text-xs text-muted-foreground">
+                      Explore the full {BRAND_NAME} nutrition ecosystem
+                    </p>
+                  </div>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator className="my-1.5" />
+              {SERVICE_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <DropdownMenuItem
+                    key={item.href}
+                    asChild
+                    className="rounded-lg p-2.5 cursor-pointer"
+                  >
+                    <Link
+                      href={item.href}
+                      onClick={() => setServicesOpen(false)}
+                      className="flex items-start gap-3 w-full"
+                    >
+                      <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-foreground">
+                        <Icon className="size-4 text-primary" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-foreground leading-tight">
+                          {item.name}
+                        </p>
+                        <p className="mt-0.5 text-xs text-muted-foreground leading-snug">
+                          {item.description}
+                        </p>
+                      </div>
+                    </Link>
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {DIRECT_NAV_ITEMS.map((item) => {
+            const active = isRouteActive(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  active
+                    ? "bg-accent text-accent-foreground font-semibold"
+                    : "text-foreground/85 hover:bg-accent/60 hover:text-foreground"
+                )}
+              >
+                {item.name}
+              </Link>
+            );
+          })}
+        </div>
+
+        {/* Desktop Right Actions — Login NEVER disappears on scroll */}
+        <div className="hidden lg:flex lg:items-center lg:gap-2.5">
+          <ThemeToggle />
+          {profileIdentity ? (
+            <UserProfileDropdown
+              user={{
+                username: profileIdentity.username,
+                email: profileIdentity.email,
+                avatarUrl: profileIdentity.avatarUrl,
+              }}
+              role={profileIdentity.role}
+            />
+          ) : (
+            <>
+              <Button variant="ghost" asChild>
+                <Link href="/login">Login</Link>
+              </Button>
+              <Button asChild>
+                <Link href="/register">Sign Up</Link>
+              </Button>
+            </>
+          )}
+        </div>
+
+        {/* Mobile Actions */}
+        <div className="flex items-center gap-1.5 lg:hidden">
+          <ThemeToggle />
+          <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+            <SheetTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Open navigation menu"
+                className="size-11"
+              >
+                <Menu className="size-6" aria-hidden="true" />
+              </Button>
+            </SheetTrigger>
+            <SheetContent
+              side="right"
+              className="w-[320px] max-w-[90vw] overflow-y-auto bg-card p-6"
+            >
+              <SheetHeader className="border-b border-border pb-4 text-left">
+                <SheetTitle className="flex items-center">
+                  <Link
+                    href="/"
+                    onClick={() => setMobileMenuOpen(false)}
+                    aria-label={`${BRAND_NAME} home`}
+                  >
                     <Logo />
                   </Link>
-                </div>
+                </SheetTitle>
+              </SheetHeader>
 
-                {/* MOBILE MENU BUTTON */}
-                <div className="flex lg:hidden">
-                  <button
-                    type="button"
-                    onClick={() => setMobileMenuOpen(true)}
-                    className="-m-2.5 inline-flex items-center justify-center rounded-md p-2.5 text-foreground dark:text-white hover:text-emerald-500 dark:hover:text-emerald-300 focus:outline-none"
+              <div className="mt-5 flex flex-col gap-6">
+                {/* Services Group */}
+                <div className="space-y-1.5">
+                  <p className="px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Services
+                  </p>
+                  <Link
+                    href="/services"
+                    onClick={() => setMobileMenuOpen(false)}
+                    aria-current={pathname === "/services" ? "page" : undefined}
+                    className={cn(
+                      "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+                      pathname === "/services"
+                        ? "bg-accent text-accent-foreground font-semibold"
+                        : "text-foreground hover:bg-muted"
+                    )}
                   >
-                    <Bars3Icon className="size-7" />
-                  </button>
+                    <LayoutGrid className="size-4 text-primary" aria-hidden="true" />
+                    All Services
+                  </Link>
+                  {SERVICE_ITEMS.map((item) => {
+                    const Icon = item.icon;
+                    const active = isRouteActive(item.href);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setMobileMenuOpen(false)}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+                          active
+                            ? "bg-accent text-accent-foreground font-semibold"
+                            : "text-foreground hover:bg-muted"
+                        )}
+                      >
+                        <Icon className="size-4 text-primary" aria-hidden="true" />
+                        {item.name}
+                      </Link>
+                    );
+                  })}
                 </div>
 
-                {/* DESKTOP NAV */}
-                <PopoverGroup className="hidden lg:flex lg:gap-x-8 lg:items-center">
-                  <Popover className="relative">
-                    <PopoverButton className="flex items-center gap-x-1 text-sm font-medium uppercase tracking-[0.025em] text-foreground dark:text-white hover:text-emerald-500 dark:hover:text-emerald-300 transition-colors outline-none focus:outline-none focus:ring-0">
-                      Services
-                      <ChevronDownIcon className="size-4 transition-transform group-data-[open]:rotate-180" />
-                    </PopoverButton>
-
-                    <PopoverPanel
-                      transition
-                      className="absolute -left-8 top-full z-10 mt-3 w-screen max-w-md rounded-3xl bg-popover/90 backdrop-blur-md border border-border-subtle shadow-2xl transition"
-                    >
-                      <div className="p-3">
-                        {services.map((item) => (
-                          <div
-                            key={item.name}
-                            className="flex items-center gap-x-6 rounded-2xl p-4 hover:bg-background transition"
-                          >
-                            <div className="flex size-11 items-center justify-center rounded-lg bg-secondary">
-                              <item.icon className="size-6" />
-                            </div>
-                            <div>
-                              <Link href={item.href} className="font-semibold">
-                                {item.name}
-                              </Link>
-                              <p className="text-sm text-muted-foreground">
-                                {item.description}
-                              </p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </PopoverPanel>
-                  </Popover>
-
-                  {mainNav.map((item) => (
-                    <Link
-                      key={item.name}
-                      href={item.href}
-                      className="text-sm font-medium uppercase tracking-[0.025em] text-foreground dark:text-white hover:text-emerald-500 dark:hover:text-emerald-300"
-                    >
-                      {item.name}
-                    </Link>
-                  ))}
-                </PopoverGroup>
-
-                {/* RIGHT SIDE ACTIONS */}
-                <div className="hidden lg:flex lg:flex-1 lg:justify-end lg:items-center lg:gap-x-4">
-                  {/* THEME TOGGLE: Restored to normal operation */}
-                  <div className="transition-all duration-300">
-                    <ThemeToggle />
-                  </div>
-
-                  {profileIdentity ? (
-                    <UserProfileDropdown
-                      user={{
-                        username: profileIdentity.username,
-                        email: profileIdentity.email,
-                        avatarUrl: profileIdentity.avatarUrl,
-                      }}
-                      role={profileIdentity.role}
-                    />
-                  ) : !isScrolled ? (
-                    <>
-                      <Button
-                        key="login-btn"
-                        variant="ghost"
-                        className="animate-in fade-in zoom-in duration-300"
-                        asChild
+                {/* Explore Group */}
+                <div className="space-y-1.5 border-t border-border pt-4">
+                  <p className="px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Explore
+                  </p>
+                  {[
+                    { name: "Pricing", href: "/subscription" },
+                    { name: "Blog", href: "/blog" },
+                    { name: "Community", href: "/community" },
+                    { name: "About", href: "/about" },
+                    { name: "FAQ", href: "/faq" },
+                  ].map((item) => {
+                    const active = isRouteActive(item.href);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        onClick={() => setMobileMenuOpen(false)}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+                          active
+                            ? "bg-accent text-accent-foreground font-semibold"
+                            : "text-foreground hover:bg-muted"
+                        )}
                       >
+                        {item.name === "Community" && (
+                          <Users className="size-4 text-primary" aria-hidden="true" />
+                        )}
+                        {item.name}
+                      </Link>
+                    );
+                  })}
+                </div>
+
+                {/* Account Actions */}
+                <div className="border-t border-border pt-4 space-y-3">
+                  {profileIdentity ? (
+                    <>
+                      <div className="flex items-center gap-3 px-2 pb-1">
+                        <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground font-semibold">
+                          {(profileIdentity.username || "U").charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-foreground">
+                            {profileIdentity.username}
+                          </p>
+                          {profileIdentity.email && (
+                            <p className="truncate text-xs text-muted-foreground">
+                              {profileIdentity.email}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <Button asChild className="w-full">
                         <Link
-                          href="/login"
-                          className="text-primary dark:text-white hover:text-emerald-400 dark:hover:text-emerald-300"
+                          href={getDashboardPath(profileIdentity.role)}
+                          onClick={() => setMobileMenuOpen(false)}
                         >
-                          Login
+                          Open Dashboard
                         </Link>
                       </Button>
                       <Button
-                        key="signup-btn"
-                        asChild
-                        className="animate-in fade-in zoom-in duration-300 shadow-sm"
+                        type="button"
+                        variant="outline"
+                        isLoading={isLoggingOut}
+                        onClick={handleMobileLogout}
+                        className="w-full text-destructive hover:bg-destructive/10 hover:text-destructive border-destructive/30"
                       >
-                        <Link href="/register">Sign Up</Link>
+                        <LogOut className="size-4" aria-hidden="true" />
+                        Log out
                       </Button>
                     </>
                   ) : (
-                    <Button
-                      key="get-started-btn"
-                      className="animate-in fade-in zoom-in duration-300 animate-delay-100"
-                      asChild
-                    >
-                      <Link href="/register">Get Started</Link>
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </nav>
-
-        {/* MOBILE DRAWER */}
-        <Dialog
-          open={mobileMenuOpen}
-          onClose={setMobileMenuOpen}
-          className="lg:hidden"
-        >
-          <div className="fixed inset-0 z-50 bg-black/20 backdrop-blur-sm" />
-          <DialogPanel className="fixed inset-y-0 right-0 z-50 w-full overflow-y-auto bg-background/95 backdrop-blur-md px-6 py-6 sm:max-w-sm sm:ring-1 sm:ring-border/10 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <Link
-                href="/"
-                onClick={() => setMobileMenuOpen(false)}
-                className="-m-1.5 p-1.5"
-              >
-                <Logo />
-              </Link>
-              <div className="flex items-center gap-4">
-                {/* THEME TOGGLE: Restored to normal operation for mobile */}
-                <div className="transition-all duration-300">
-                  <ThemeToggle />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="-m-2.5 rounded-md p-2.5 text-foreground hover:text-emerald-500 transition-colors"
-                >
-                  <span className="sr-only">Close menu</span>
-                  <XMarkIcon className="size-7" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-8 flow-root">
-              <div className="-my-6 divide-y divide-border/20">
-                <div className="space-y-2 py-6">
-                  <Disclosure as="div" className="-mx-3">
-                    {({ open }) => (
-                      <>
-                        <Disclosure.Button className="flex w-full items-center justify-between rounded-lg py-2 pl-3 pr-3.5 text-base font-semibold leading-7 text-foreground hover:bg-secondary/50 transition-colors">
-                          Services
-                          <ChevronDownIcon
-                            className={cn(
-                              "size-5 flex-none transition-transform duration-200",
-                              open ? "rotate-180" : "",
-                            )}
-                            aria-hidden="true"
-                          />
-                        </Disclosure.Button>
-                        <Disclosure.Panel className="mt-2 space-y-2">
-                          {services.map((item) => (
-                            <Disclosure.Button
-                              key={item.name}
-                              as={Link}
-                              href={item.href}
-                              onClick={() => setMobileMenuOpen(false)}
-                              className="block rounded-lg py-2 pl-6 pr-3 text-sm font-semibold leading-7 text-foreground/80 hover:bg-secondary/30 hover:text-emerald-500 transition-colors"
-                            >
-                              <div className="flex items-center gap-3">
-                                <item.icon className="size-5 text-emerald-500/70" />
-                                {item.name}
-                              </div>
-                            </Disclosure.Button>
-                          ))}
-                        </Disclosure.Panel>
-                      </>
-                    )}
-                  </Disclosure>
-
-                  {mainNav.map((item) => (
-                    <Link
-                      key={item.name}
-                      href={item.href}
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="-mx-3 block rounded-lg px-3 py-2 text-base font-semibold leading-7 text-foreground hover:bg-secondary/50 hover:text-emerald-500 transition-colors"
-                    >
-                      {item.name}
-                    </Link>
-                  ))}
-                </div>
-
-                <div className="py-6">
-                  {profileIdentity ? (
-                    <div className="space-y-4">
-                      <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground/60 px-1">
-                        Account
-                      </p>
-                      <div className="flex items-center gap-4 px-1 pb-4">
-                        <div className="size-10 rounded-full bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20">
-                          <span className="text-emerald-500 font-bold text-lg">
-                            {(profileIdentity.username || "U")
-                              .charAt(0)
-                              .toUpperCase()}
-                          </span>
-                        </div>
-                        <div className="flex flex-col">
-                          <span className="font-semibold text-foreground leading-tight">
-                            {profileIdentity.username}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {profileIdentity.email}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="grid gap-2">
-                        <Link
-                          href={`/${profileIdentity.role}`}
-                          onClick={() => setMobileMenuOpen(false)}
-                          className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-base font-semibold text-foreground hover:bg-secondary/50 transition-all"
-                        >
-                          Dashboard
+                    <div className="flex flex-col gap-2.5">
+                      <Button asChild variant="outline" className="w-full">
+                        <Link href="/login" onClick={() => setMobileMenuOpen(false)}>
+                          Login
                         </Link>
-                        <Link
-                          href="/login"
-                          onClick={() => {
-                            setMobileMenuOpen(false);
-                            void clearAuthSession();
-                          }}
-                          className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-base font-semibold text-destructive hover:bg-destructive/10 transition-all"
-                        >
-                          Log out
+                      </Button>
+                      <Button asChild className="w-full">
+                        <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
+                          Sign Up
                         </Link>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-3">
-                      <Link
-                        href="/login"
-                        onClick={() => setMobileMenuOpen(false)}
-                        className="-mx-3 block rounded-lg px-3 py-3 text-base font-semibold leading-7 text-foreground hover:bg-secondary/50 transition-all"
-                      >
-                        Log in
-                      </Link>
-                      <Link
-                        href="/register"
-                        onClick={() => setMobileMenuOpen(false)}
-                        className="block rounded-xl bg-primary px-3 py-3 text-center text-base font-semibold leading-7 text-white shadow-lg shadow-primary/20 hover:bg-primary/90 transition-all active:scale-[0.98]"
-                      >
-                        Sign up
-                      </Link>
+                      </Button>
                     </div>
                   )}
                 </div>
               </div>
-            </div>
-          </DialogPanel>
-        </Dialog>
-      </header>
-    </>
+            </SheetContent>
+          </Sheet>
+        </div>
+      </nav>
+    </header>
   );
 };

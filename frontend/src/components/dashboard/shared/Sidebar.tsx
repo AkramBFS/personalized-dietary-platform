@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Logo, LogoIcon } from "@/components/layout/logo";
 import { cn } from "@/lib/utils";
+import { BRAND_NAME } from "@/lib/brand";
 
 export interface SidebarLink {
   title: string;
@@ -44,7 +45,7 @@ interface NavGroup {
 }
 
 const PIN_STORAGE_KEY = "svmb_sidebar_pinned";
-const HOVER_OPEN_DELAY_MS = 1500;
+const HOVER_OPEN_DELAY_MS = 280;
 const HOVER_CLOSE_DELAY_MS = 180;
 
 const ROLE_GROUP_SPECS: Record<SidebarProps["role"], RoleGroupSpec[]> = {
@@ -94,9 +95,9 @@ const ROLE_GROUP_SPECS: Record<SidebarProps["role"], RoleGroupSpec[]> = {
       matchSuffixes: ["/subscription", "/invoices"],
     },
     {
-      id: "support",
-      label: "Support & Settings",
-      matchSuffixes: ["/support", "/settings"],
+      id: "account",
+      label: "Account & Support",
+      matchSuffixes: ["/profile", "/support", "/settings"],
     },
   ],
   nutritionist: [
@@ -117,9 +118,9 @@ const ROLE_GROUP_SPECS: Record<SidebarProps["role"], RoleGroupSpec[]> = {
       matchSuffixes: ["/earnings"],
     },
     {
-      id: "support",
-      label: "Support & Settings",
-      matchSuffixes: ["/support", "/settings"],
+      id: "account",
+      label: "Account & Support",
+      matchSuffixes: ["/profile", "/support", "/settings"],
     },
   ],
 };
@@ -163,12 +164,9 @@ export function SharedSidebar({ links, role }: SidebarProps) {
   const { isMobile, setOpenMobile } = useSidebar();
   const prevPathname = useRef(pathname);
 
-  // Pin state (SSR-safe: defaults to false on initial render, hydrated in useEffect)
   const [isPinned, setIsPinned] = useState(false);
   const [isHoverExpanded, setIsHoverExpanded] = useState(false);
   const [isFocusExpanded, setIsFocusExpanded] = useState(false);
-
-  // Scroll safety net state
   const [canScrollUp, setCanScrollUp] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
 
@@ -179,7 +177,6 @@ export function SharedSidebar({ links, role }: SidebarProps) {
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isPointerDownRef = useRef(false);
 
-  // Hydrate persisted pin state on mount (SSR-safe, default unpinned on first render)
   useEffect(() => {
     let frameId: number | null = null;
     try {
@@ -193,13 +190,10 @@ export function SharedSidebar({ links, role }: SidebarProps) {
       // Ignore storage read errors
     }
     return () => {
-      if (frameId !== null) {
-        window.cancelAnimationFrame(frameId);
-      }
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
     };
   }, []);
 
-  // Cleanup hover timers on unmount
   useEffect(() => {
     return () => {
       if (openTimerRef.current) clearTimeout(openTimerRef.current);
@@ -207,7 +201,6 @@ export function SharedSidebar({ links, role }: SidebarProps) {
     };
   }, []);
 
-  // Auto-close sidebar on mobile when navigating to a new route
   useEffect(() => {
     if (isMobile && prevPathname.current !== pathname) {
       setOpenMobile(false);
@@ -238,21 +231,15 @@ export function SharedSidebar({ links, role }: SidebarProps) {
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => {
-        updateScrollState();
-      });
+      resizeObserver = new ResizeObserver(updateScrollState);
       resizeObserver.observe(el);
-      if (contentEl) {
-        resizeObserver.observe(contentEl);
-      }
+      if (contentEl) resizeObserver.observe(contentEl);
     }
 
     return () => {
       el.removeEventListener("scroll", updateScrollState);
       window.removeEventListener("resize", updateScrollState);
-      if (resizeObserver) {
-        resizeObserver.disconnect();
-      }
+      resizeObserver?.disconnect();
     };
   }, [updateScrollState, showFullLabels, links]);
 
@@ -321,9 +308,7 @@ export function SharedSidebar({ links, role }: SidebarProps) {
       } catch {
         // Ignore storage write errors
       }
-      if (!next) {
-        setIsFocusExpanded(false);
-      }
+      if (!next) setIsFocusExpanded(false);
       return next;
     });
   };
@@ -349,7 +334,6 @@ export function SharedSidebar({ links, role }: SidebarProps) {
       : pathname === url || pathname.startsWith(`${url}/`);
 
   const safeLinks = useMemo(() => (Array.isArray(links) ? links : []), [links]);
-
   const navGroups = useMemo(
     () => groupNavigationLinks(safeLinks, role),
     [safeLinks, role],
@@ -368,35 +352,35 @@ export function SharedSidebar({ links, role }: SidebarProps) {
           e.currentTarget.scrollIntoView({ block: "nearest" });
         }}
         className={cn(
-          "group/nav flex h-11 w-full shrink-0 items-center rounded-2xl px-1.5 transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-ring",
+          "group/nav flex h-11 w-full shrink-0 items-center rounded-xl px-1.5 transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-ring",
           showFullLabels
             ? isActive
-              ? "bg-primary bg-btn-primary text-primary-foreground font-bold shadow-xs"
-              : "font-medium text-muted-foreground hover:bg-accent/70 hover:text-foreground"
+              ? "bg-primary text-primary-foreground font-semibold shadow-xs"
+              : "font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
             : isActive
-              ? "font-bold text-foreground"
+              ? "font-semibold text-foreground"
               : "font-medium text-muted-foreground hover:text-foreground",
         )}
       >
         <span
           className={cn(
-            "grid h-10 w-10 shrink-0 place-items-center rounded-[14px] transition-colors duration-200 motion-reduce:transition-none",
+            "grid size-9 shrink-0 place-items-center rounded-lg transition-colors duration-150 motion-reduce:transition-none",
             showFullLabels
               ? isActive
-                ? "bg-black/15 text-primary-foreground"
-                : "text-muted-foreground group-hover/nav:text-primary"
+                ? "text-primary-foreground"
+                : "text-muted-foreground group-hover/nav:text-accent-foreground"
               : isActive
-                ? "bg-primary bg-btn-primary text-primary-foreground shadow-xs"
+                ? "bg-primary text-primary-foreground shadow-xs"
                 : "text-muted-foreground group-hover/nav:bg-accent group-hover/nav:text-accent-foreground",
           )}
         >
-          <link.icon className="h-5 w-5 stroke-[1.9]" />
+          <link.icon className="size-5 stroke-[1.9]" aria-hidden="true" />
         </span>
         <span
           className={cn(
             "truncate whitespace-nowrap text-sm transition-[opacity,transform,max-width] duration-200 ease-out motion-reduce:transition-none",
             showFullLabels
-              ? "ms-3 max-w-[168px] opacity-100 translate-x-0"
+              ? "ms-2.5 max-w-[172px] opacity-100 translate-x-0"
               : "ms-0 max-w-0 opacity-0 -translate-x-1 overflow-hidden pointer-events-none",
           )}
         >
@@ -405,14 +389,12 @@ export function SharedSidebar({ links, role }: SidebarProps) {
       </Link>
     );
 
-    if (isMobile) {
-      return linkElement;
-    }
+    if (isMobile) return linkElement;
 
     return (
       <Tooltip key={link.url} open={showFullLabels ? false : undefined}>
         <TooltipTrigger asChild>{linkElement}</TooltipTrigger>
-        <TooltipContent side="right" sideOffset={12} className="font-semibold">
+        <TooltipContent side="right" sideOffset={12} className="font-medium">
           {link.title}
         </TooltipContent>
       </Tooltip>
@@ -422,44 +404,32 @@ export function SharedSidebar({ links, role }: SidebarProps) {
   const renderAsideContent = () => (
     <aside
       ref={asideRef}
-      aria-label={`${rolePath} navigation`}
+      aria-label={`${BRAND_NAME} ${rolePath} navigation`}
       data-expanded={showFullLabels ? "true" : "false"}
       data-pinned={isPinned ? "true" : "false"}
-      data-lenis-prevent
-      data-lenis-prevent-wheel
-      data-lenis-prevent-touch
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
       onPointerDownCapture={handlePointerDownCapture}
       onFocusCapture={handleFocusCapture}
       onBlurCapture={handleBlurCapture}
       onKeyDown={handleKeyDown}
-      onWheel={(e) => {
-        e.stopPropagation();
-        const navEl = scrollRef.current;
-        if (navEl && !navEl.contains(e.target as Node)) {
-          navEl.scrollTop += e.deltaY;
-        }
-      }}
       className={cn(
-        "flex h-full max-h-full min-h-0 w-full flex-col overflow-hidden border border-border bg-card text-card-foreground transition-[width,box-shadow] duration-300 ease-out motion-reduce:transition-none",
+        "flex h-full max-h-full min-h-0 w-full flex-col overflow-hidden border border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width,box-shadow] duration-200 ease-out motion-reduce:transition-none",
         isMobile
-          ? "rounded-e-[32px] border-s-0 px-4 py-5 gap-3 shadow-sm"
+          ? "rounded-e-2xl border-s-0 px-4 py-5 gap-3 shadow-md"
           : cn(
-              "rounded-[32px] px-2.5 py-3.5 gap-2",
-              isExpanded && !isPinned
-                ? "shadow-2xl shadow-black/40"
-                : "shadow-sm",
+              "rounded-2xl px-2.5 py-3.5 gap-2",
+              isExpanded && !isPinned ? "shadow-xl" : "shadow-xs",
             ),
       )}
     >
-      {/* ZONE 1: Top (Pinned Logo) */}
+      {/* ZONE 1: Brand Logo links to dashboard home (never ejects user to marketing landing page) */}
       <div className="w-full shrink-0">
         <Link
-          href="/"
-          aria-label="Home"
+          href={`/${rolePath}`}
+          aria-label={`${BRAND_NAME} dashboard overview`}
           className={cn(
-            "flex h-12 w-full items-center justify-center rounded-[20px] bg-accent transition-opacity hover:opacity-90 overflow-hidden",
+            "flex h-12 w-full items-center justify-center rounded-xl bg-accent/60 transition-opacity hover:opacity-90 overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             showFullLabels ? "px-3.5" : "px-1.5",
           )}
         >
@@ -471,13 +441,12 @@ export function SharedSidebar({ links, role }: SidebarProps) {
         </Link>
       </div>
 
-      {/* ZONE 2: Middle (Scrollable Grouped Navigation List) */}
+      {/* ZONE 2: Scrollable Navigation Groups */}
       <div className="relative flex w-full flex-1 min-h-0 flex-col overflow-hidden">
-        {/* Top soft fade indicator */}
         <div
           aria-hidden="true"
           className={cn(
-            "pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-card via-card/85 to-transparent transition-opacity duration-200 motion-reduce:transition-none",
+            "pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-sidebar via-sidebar/85 to-transparent transition-opacity duration-200 motion-reduce:transition-none",
             canScrollUp ? "opacity-100" : "opacity-0",
           )}
         />
@@ -485,10 +454,7 @@ export function SharedSidebar({ links, role }: SidebarProps) {
         <nav
           ref={scrollRef}
           aria-label={`${rolePath} primary navigation`}
-          data-lenis-prevent
-          data-lenis-prevent-wheel
-          data-lenis-prevent-touch
-          className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y py-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+          className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y py-0.5 custom-scrollbar"
         >
           <div ref={scrollContentRef} className="flex w-full flex-col pb-1">
             {navGroups.map((group, groupIndex) => (
@@ -496,11 +462,11 @@ export function SharedSidebar({ links, role }: SidebarProps) {
                 {groupIndex > 0 && (
                   <div
                     role="separator"
-                    className="my-1.5 mx-2 h-px shrink-0 bg-border/80"
+                    className="my-2 mx-2 h-px shrink-0 bg-sidebar-border"
                   />
                 )}
                 {showFullLabels && group.label && (
-                  <div className="px-3 pt-1 pb-1 text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground/80 truncate select-none">
+                  <div className="px-3 pt-1 pb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground truncate select-none">
                     {group.label}
                   </div>
                 )}
@@ -512,31 +478,29 @@ export function SharedSidebar({ links, role }: SidebarProps) {
           </div>
         </nav>
 
-        {/* Bottom soft fade indicator */}
         <div
           aria-hidden="true"
           className={cn(
-            "pointer-events-none absolute inset-x-0 bottom-0 z-10 h-8 bg-gradient-to-t from-card via-card/85 to-transparent transition-opacity duration-200 motion-reduce:transition-none",
+            "pointer-events-none absolute inset-x-0 bottom-0 z-10 h-8 bg-gradient-to-t from-sidebar via-sidebar/85 to-transparent transition-opacity duration-200 motion-reduce:transition-none",
             canScrollDown ? "opacity-100" : "opacity-0",
           )}
         />
 
-        {/* Chevron-Down Scroll Helper */}
         {canScrollDown && (
           <button
             type="button"
             onClick={handleScrollToBottom}
             aria-label="Scroll to bottom of navigation"
-            className="absolute bottom-1 left-1/2 -translate-x-1/2 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-border bg-accent text-primary shadow-sm transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-ring cursor-pointer"
+            className="absolute bottom-1 left-1/2 -translate-x-1/2 z-20 flex size-7 items-center justify-center rounded-full border border-border bg-accent text-accent-foreground shadow-xs transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-ring cursor-pointer"
           >
-            <ChevronDown className="h-3.5 w-3.5" />
+            <ChevronDown className="size-4" aria-hidden="true" />
           </button>
         )}
       </div>
 
-      {/* ZONE 3: Bottom (Pinned Pin/Unpin Toggle) */}
+      {/* ZONE 3: Pin Toggle */}
       {!isMobile && (
-        <div className="mt-auto flex w-full shrink-0 flex-col border-t border-border pt-2">
+        <div className="mt-auto flex w-full shrink-0 flex-col border-t border-sidebar-border pt-2">
           <Tooltip open={showFullLabels ? false : undefined}>
             <TooltipTrigger asChild>
               <button
@@ -545,29 +509,22 @@ export function SharedSidebar({ links, role }: SidebarProps) {
                 aria-label={isPinned ? "Unpin sidebar" : "Pin sidebar"}
                 aria-pressed={isPinned}
                 className={cn(
-                  "group/pin flex h-10 w-full items-center rounded-2xl px-1.5 text-muted-foreground transition-colors duration-200 motion-reduce:transition-none hover:bg-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring cursor-pointer",
+                  "group/pin flex h-10 w-full items-center rounded-xl px-1.5 text-muted-foreground transition-colors duration-150 motion-reduce:transition-none hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring cursor-pointer",
                   isPinned && "text-primary font-semibold",
                 )}
               >
-                <span
-                  className={cn(
-                    "grid h-10 w-10 shrink-0 place-items-center rounded-[14px] transition-colors duration-200 motion-reduce:transition-none",
-                    isPinned
-                      ? "text-primary"
-                      : "text-muted-foreground group-hover/pin:text-primary",
-                  )}
-                >
+                <span className="grid size-9 shrink-0 place-items-center rounded-lg">
                   {isPinned ? (
-                    <PinOff className="h-4 w-4 stroke-[2]" />
+                    <PinOff className="size-4 stroke-[2]" aria-hidden="true" />
                   ) : (
-                    <Pin className="h-4 w-4 stroke-[2]" />
+                    <Pin className="size-4 stroke-[2]" aria-hidden="true" />
                   )}
                 </span>
                 <span
                   className={cn(
                     "truncate whitespace-nowrap text-xs font-semibold transition-[opacity,transform,max-width] duration-200 ease-out motion-reduce:transition-none",
                     showFullLabels
-                      ? "ms-3 max-w-[168px] opacity-100 translate-x-0"
+                      ? "ms-2.5 max-w-[168px] opacity-100 translate-x-0"
                       : "ms-0 max-w-0 opacity-0 -translate-x-1 overflow-hidden pointer-events-none",
                   )}
                 >
@@ -575,11 +532,7 @@ export function SharedSidebar({ links, role }: SidebarProps) {
                 </span>
               </button>
             </TooltipTrigger>
-            <TooltipContent
-              side="right"
-              sideOffset={12}
-              className="font-semibold"
-            >
+            <TooltipContent side="right" sideOffset={12} className="font-medium">
               {isPinned ? "Unpin sidebar" : "Pin sidebar"}
             </TooltipContent>
           </Tooltip>
@@ -588,7 +541,6 @@ export function SharedSidebar({ links, role }: SidebarProps) {
     </aside>
   );
 
-  // Mobile: preserve existing Sheet drawer behavior via BaseSidebar
   if (isMobile) {
     return (
       <BaseSidebar className="border-r-0! bg-transparent p-0 [&_[data-slot=sidebar-inner]]:bg-transparent">
@@ -597,29 +549,26 @@ export function SharedSidebar({ links, role }: SidebarProps) {
     );
   }
 
-  // Desktop: icon-only rail (72px + 16px start padding = 88px footprint) that overlays at 252px (+ 16px start padding = 268px) on hover/focus, or offsets page when pinned
   return (
-    <TooltipProvider delayDuration={600}>
+    <TooltipProvider delayDuration={400}>
       <div
         className="group peer hidden text-sidebar-foreground md:block"
         data-state={isExpanded ? "expanded" : "collapsed"}
         data-pinned={isPinned ? "true" : "false"}
         data-slot="sidebar"
       >
-        {/* Page layout footprint: stays at 88px (72px rail + 16px padding) unless pinned */}
         <div
           data-slot="sidebar-gap"
           className={cn(
-            "relative shrink-0 bg-transparent transition-[width] duration-300 ease-in-out motion-reduce:transition-none",
-            isPinned ? "w-[268px]" : "w-[88px]",
+            "relative shrink-0 bg-transparent transition-[width] duration-200 ease-in-out motion-reduce:transition-none",
+            isPinned ? "w-[264px]" : "w-[84px]",
           )}
         />
-        {/* Fixed rail container: floats above page content (z-30) when expanded */}
         <div
           data-slot="sidebar-container"
           className={cn(
-            "fixed inset-y-0 start-0 z-30 hidden h-dvh max-h-dvh py-4 ps-4 pe-0 transition-[width] duration-300 ease-in-out motion-reduce:transition-none md:flex",
-            isExpanded ? "w-[268px]" : "w-[88px]",
+            "fixed inset-y-0 start-0 z-30 hidden h-dvh max-h-dvh py-4 ps-4 pe-0 transition-[width] duration-200 ease-in-out motion-reduce:transition-none md:flex",
+            isExpanded ? "w-[264px]" : "w-[84px]",
           )}
         >
           <div

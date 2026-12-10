@@ -8,10 +8,16 @@ export const PUBLIC_PAGE_ROUTES = [
   '/consultations/nutritionists',
   '/consultations/schedule',
   '/blog',
+  '/community',
   '/services',
+  '/subscription',
   '/faq',
   '/about',
   '/privacypolicy',
+  '/terms',
+  '/tos',
+  '/support',
+  '/contact',
   '/login',
   '/register',
   '/register/nutritionist',
@@ -30,10 +36,17 @@ export function isPublicPageRoute(pathname: string): boolean {
     normalized === '/consultations/schedule' ||
     normalized === '/blog' ||
     normalized.startsWith('/blog/') ||
+    normalized === '/community' ||
     normalized === '/services' ||
+    normalized.startsWith('/services/') ||
+    normalized === '/subscription' ||
     normalized === '/faq' ||
     normalized === '/about' ||
     normalized === '/privacypolicy' ||
+    normalized === '/terms' ||
+    normalized === '/tos' ||
+    normalized === '/support' ||
+    normalized === '/contact' ||
     normalized === '/login' ||
     normalized === '/register' ||
     normalized.startsWith('/register/')
@@ -52,17 +65,15 @@ export function proxy(request: NextRequest) {
 
   // 2. Allow unauthenticated access to register route
   if (pathname === '/register') {
-    // If user is authenticated, redirect them away from register
     if (token && role) {
       const redirectPath =
         role === 'high_admin' ? '/admin' : role === 'nutritionist' ? '/nutritionist' : '/client';
       return NextResponse.redirect(new URL(redirectPath, request.url));
     }
-    // If user is not authenticated, allow them to access register
     return NextResponse.next();
   }
 
-  // 2.5 Public browsing routes (marketplace, plan detail, nutritionist listings, etc.)
+  // 2.5 Public browsing routes (marketplace, plan detail, services, subscription pricing, nutritionist listings, etc.)
   if (isPublicPageRoute(pathname)) {
     return NextResponse.next();
   }
@@ -72,7 +83,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL('/login', request.url));
   }
 
-  // 3. Admin routes
+  // 4. Admin routes
   if (pathname.startsWith('/admin')) {
     if (role !== 'high_admin') {
       const redirectPath =
@@ -81,31 +92,20 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  // 4. Nutritionist routes
+  // 5. Nutritionist routes
   if (pathname.startsWith('/nutritionist')) {
     if (role === 'client') {
       return NextResponse.redirect(new URL('/client', request.url));
     }
   }
 
-  // 5. Client & subscription routes
-  if (
-    pathname.startsWith('/client') ||
-    pathname.startsWith('/subscription')
-  ) {
+  // 6. Client & payment routes
+  if (pathname.startsWith('/client') || pathname.startsWith('/payment')) {
     if (role === 'nutritionist') {
       return NextResponse.redirect(new URL('/nutritionist', request.url));
     }
   }
 
-  // 5.5 Prevent nutritionists from accessing payment pages
-  if (pathname.startsWith('/payment')) {
-    if (role === 'nutritionist') {
-      return NextResponse.redirect(new URL('/nutritionist', request.url));
-    }
-  }
-
-  // 6. Allow request
   return NextResponse.next();
 }
 
@@ -115,7 +115,6 @@ export const config = {
     '/admin/:path*',
     '/client/:path*',
     '/nutritionist/:path*',
-    '/subscription/:path*',
     '/payment/:path*',
   ],
 };

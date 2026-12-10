@@ -1,122 +1,259 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { 
-  DropdownMenu, 
-  DropdownMenuContent, 
-  DropdownMenuItem, 
-  DropdownMenuLabel, 
-  DropdownMenuSeparator, 
-  DropdownMenuTrigger 
+import React, { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Bell, AlertCircle } from "lucide-react";
+import { Bell, AlertCircle, CheckCheck, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import api from "@/lib/api";
+import { getUserFacingErrorMessage } from "@/lib/errorMessages";
+import { formatDate } from "@/lib/formatters";
 
 interface Notification {
   id: number;
   title: string;
   message: string;
-  target_type: string;
-  target_id: number;
+  target_type?: string;
+  target_id?: number;
   is_read: boolean;
   created_at: string;
-  sender: {
-    username: string;
+  sender?: {
+    username?: string;
   };
 }
 
-export function NotificationDropdown() {
+function resolveNotificationHref(
+  notification: Notification,
+  role?: "client" | "nutritionist" | "high_admin"
+): string | null {
+  const type = (notification.target_type || "").toLowerCase();
+  const base =
+    role === "high_admin"
+      ? "/admin"
+      : role === "nutritionist"
+      ? "/nutritionist"
+      : "/client";
+
+  if (type.includes("consultation")) {
+    return role === "high_admin" ? "/admin/users" : `${base}/consultations`;
+  }
+  if (type.includes("plan")) {
+    if (role === "high_admin") return "/admin/plans";
+    if (role === "nutritionist") return "/nutritionist/marketplace-plans";
+    return notification.target_id
+      ? `/client/meal-plans/${notification.target_id}`
+      : "/client/meal-plans";
+  }
+  if (type.includes("post") || type.includes("community")) {
+    return role === "high_admin" ? "/admin/moderation" : "/client/community";
+  }
+  if (type.includes("inquiry") || type.includes("feedback")) {
+    return role === "high_admin" ? "/admin/inquiries" : `${base}/support`;
+  }
+  if (type.includes("approval") || type.includes("nutritionist")) {
+    return role === "high_admin" ? "/admin/approvals" : `${base}/profile`;
+  }
+  return null;
+}
+
+export function NotificationDropdown({
+  role,
+}: {
+  role?: "client" | "nutritionist" | "high_admin";
+}) {
+  const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
 
-  useEffect(() => {
-    let isMounted = true;
-    
-    const fetchNotifications = async () => {
-      try {
-        const response = await api.get("/notifications/");
-        if (!isMounted) return;
-        
-        let data = response.data;
-        if (response.data && response.data.data) {
-          data = response.data.data;
-        }
-        if (data.results) {
-          data = data.results;
-        }
-        
-        setNotifications(Array.isArray(data) ? data : []);
-        setError(null);
-      } catch (err: any) {
-        if (!isMounted) return;
-        console.error("Failed to fetch notifications:", err);
-        setError("Failed to load notifications.");
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-    
-    fetchNotifications();
-    const interval = setInterval(fetchNotifications, 30000);
-    
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
+  const fetchNotifications = useCallback(async () => {
+    try {
+      const response = await api.get("notifications/");
+      let data = response.data;
+      if (data && data.data) data = data.data;
+      if (data && data.results) data = data.results;
+      setNotifications(Array.isArray(data) ? data : []);
+      setError(null);
+    } catch (err: unknown) {
+      setError(getUserFacingErrorMessage(err, "Failed to load notifications."));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const unreadCount = notifications.filter(n => !n.is_read).length;
+  useEffect(() => {
+    void fetchNotifications();
+    const interval = setInterval(() => {
+      void fetchNotifications();
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [fetchNotifications]);
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  const handleNotificationClick = async (notification: Notification) => {
+    const targetHref = resolveNotificationHref(notification, role);
+
+    if (!notification.is_read) {
+      const snapshot = notifications;
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notification.id ? { ...n, is_read: true } : n))
+      );
+      try {
+        await api.patch(`notifications/${notification.id}/read/`);
+      } catch (err: unknown) {
+        setNotifications(snapshot);
+        toast.error(
+          getUserFacingErrorMessage(err, "Could not mark notification as read.")
+        );
+      }
+    }
+
+    if (targetHref) {
+      setIsOpen(false);
+      router.push(targetHref);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (unreadCount === 0 || markingAll) return;
+    setMarkingAll(true);
+    const snapshot = notifications;
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    try {
+      await api.patch("notifications/read-all/");
+      toast.success("All notifications marked as read.");
+    } catch (err: unknown) {
+      setNotifications(snapshot);
+      toast.error(
+        getUserFacingErrorMessage(err, "Could not mark all notifications as read.")
+      );
+    } finally {
+      setMarkingAll(false);
+    }
+  };
 
   return (
     <DropdownMenu onOpenChange={setIsOpen} open={isOpen}>
       <DropdownMenuTrigger asChild>
-        <Button 
-          variant="ghost" 
-          aria-label="Notifications"
-          className="relative rounded-full w-12 h-12 p-0 bg-card border border-border text-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label={
+            unreadCount > 0
+              ? `Notifications (${unreadCount} unread)`
+              : "Notifications"
+          }
+          className="relative size-11 rounded-full border border-border bg-card p-0 text-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer"
         >
-          <Bell className="h-5 w-5" />
+          <Bell className="size-5" aria-hidden="true" />
           {unreadCount > 0 && (
-            <span className="absolute top-2.5 right-3 h-2.5 w-2.5 rounded-full bg-destructive border-2 border-card"></span>
+            <span
+              aria-hidden="true"
+              className="absolute top-2 right-2.5 size-2.5 rounded-full bg-destructive ring-2 ring-card"
+            />
           )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80 max-h-96 overflow-y-auto bg-card border-border shadow-xl custom-scrollbar" data-lenis-prevent>
-        <DropdownMenuLabel className="font-normal py-3 flex justify-between items-center">
-          <span className="font-semibold text-foreground">Notifications</span>
+      <DropdownMenuContent
+        align="end"
+        className="w-80 sm:w-96 max-h-[420px] overflow-y-auto rounded-xl border border-border bg-card shadow-xl custom-scrollbar"
+      >
+        <DropdownMenuLabel className="flex items-center justify-between gap-2 py-3 px-3 font-normal">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-foreground">Notifications</span>
+            {unreadCount > 0 && (
+              <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-foreground">
+                {unreadCount} new
+              </span>
+            )}
+          </div>
           {unreadCount > 0 && (
-            <span className="text-xs text-muted-foreground bg-muted px-2 py-1 rounded-full">{unreadCount} new</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              isLoading={markingAll}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleMarkAllRead();
+              }}
+              className="text-xs text-primary hover:text-primary"
+            >
+              <CheckCheck className="size-3.5" aria-hidden="true" />
+              Mark all read
+            </Button>
           )}
         </DropdownMenuLabel>
         <DropdownMenuSeparator className="bg-border" />
-        
+
         {loading && notifications.length === 0 ? (
-          <div className="py-8 text-center text-sm text-gray-500">Loading notifications...</div>
+          <div className="py-8 text-center text-sm text-muted-foreground">
+            Loading notifications…
+          </div>
         ) : error ? (
-          <div className="py-8 px-4 text-center text-sm text-destructive flex flex-col items-center justify-center gap-2">
-            <AlertCircle className="w-6 h-6 text-destructive/80" />
+          <div className="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center text-sm text-destructive">
+            <AlertCircle className="size-6" aria-hidden="true" />
             <p>{error}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void fetchNotifications()}
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              Retry
+            </Button>
           </div>
         ) : notifications.length === 0 ? (
-          <div className="py-8 text-center text-sm text-gray-500">No new notifications.</div>
+          <div className="py-8 text-center text-sm text-muted-foreground">
+            You are all caught up.
+          </div>
         ) : (
-          <div className="flex flex-col">
+          <div className="flex flex-col divide-y divide-border/60">
             {notifications.map((notification) => (
-              <DropdownMenuItem key={notification.id} className="cursor-pointer focus:bg-accent hover:bg-accent py-3 px-4 flex flex-col items-start gap-1">
-                <div className="flex justify-between items-start w-full">
-                  <span className={`text-sm font-medium ${!notification.is_read ? 'text-foreground' : 'text-muted-foreground'}`}>
+              <DropdownMenuItem
+                key={notification.id}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  void handleNotificationClick(notification);
+                }}
+                className="flex cursor-pointer flex-col items-start gap-1 rounded-none px-4 py-3 focus:bg-accent"
+              >
+                <div className="flex w-full items-start justify-between gap-2">
+                  <span
+                    className={`text-sm font-medium ${
+                      !notification.is_read
+                        ? "text-foreground"
+                        : "text-muted-foreground"
+                    }`}
+                  >
                     {notification.title}
                   </span>
-                  {!notification.is_read && <span className="h-2 w-2 rounded-full bg-primary mt-1.5 flex-shrink-0"></span>}
+                  {!notification.is_read && (
+                    <span
+                      aria-label="Unread"
+                      className="mt-1.5 size-2 shrink-0 rounded-full bg-primary"
+                    />
+                  )}
                 </div>
-                <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 mt-1">{notification.message}</p>
-                <div className="flex items-center justify-between w-full mt-2">
-                  <p className="text-[10px] text-gray-400">{new Date(notification.created_at).toLocaleDateString()}</p>
+                <p className="line-clamp-2 text-xs text-muted-foreground">
+                  {notification.message}
+                </p>
+                <div className="mt-1 flex w-full items-center justify-between text-xs text-muted-foreground">
+                  <span>{formatDate(notification.created_at)}</span>
                   {notification.sender?.username && (
-                    <span className="text-[10px] text-gray-400">from {notification.sender.username}</span>
+                    <span>from {notification.sender.username}</span>
                   )}
                 </div>
               </DropdownMenuItem>
