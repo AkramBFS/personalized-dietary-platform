@@ -1,355 +1,298 @@
 "use client";
 
-import {
-  Stethoscope,
-  ArrowRight,
-  MessageSquare,
-  ClipboardList,
-  ListChecks,
-  Scale,
-  Droplets,
-  Activity,
-  CheckSquare,
-  CreditCard,
-  CalendarCheck,
-  Trophy,
-  Check,
-} from "lucide-react";
-import { motion } from "framer-motion";
 import Link from "next/link";
 import Image from "next/image";
+import {
+  Activity,
+  ArrowRight,
+  CalendarCheck,
+  Check,
+  CheckSquare,
+  ClipboardList,
+  CreditCard,
+  Droplets,
+  ListChecks,
+  MessageSquare,
+  Scale,
+  Stethoscope,
+  Trophy,
+} from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { ServiceCrossNav } from "@/components/services/ServiceCrossNav";
+
+const INCLUDES_CARDS = [
+  {
+    icon: MessageSquare,
+    title: "Private 1-on-1 Session",
+    desc: "Confidential video conversation covering your lifestyle, health history, eating habits, and practical goals.",
+  },
+  {
+    icon: ClipboardList,
+    title: "Optional Custom Plan",
+    desc: "Choose advice-only guidance or add a multi-day dietary roadmap tailored to your metrics and preferences.",
+  },
+  {
+    icon: ListChecks,
+    title: "Clear Next Steps",
+    desc: "Leave every session with structured recommendations and clinical notes accessible inside your dashboard.",
+  },
+];
+
+const HOW_IT_WORKS = [
+  {
+    num: "1",
+    title: "Choose a Practitioner",
+    desc: "Compare verified SVMB nutritionists by specialization, languages, ratings, and transparent session pricing.",
+  },
+  {
+    num: "2",
+    title: "Pick an Available Slot",
+    desc: "Select an open date and time directly from your nutritionist's live availability calendar.",
+  },
+  {
+    num: "3",
+    title: "Meet Online",
+    desc: "Join your private video call to discuss your history, challenges, and priorities.",
+  },
+  {
+    num: "4",
+    title: "Follow Your Roadmap",
+    desc: "Review session notes and follow any assigned custom meal plan right inside your client workspace.",
+  },
+];
+
+const WHO_FOR = [
+  {
+    icon: Scale,
+    title: "Weight Management",
+    desc: "Sustainable strategies built around real routines rather than short-term crash diets.",
+  },
+  {
+    icon: Droplets,
+    title: "Hormonal Balance",
+    desc: "Nutritional support tailored for PCOS, thyroid considerations, and life transitions.",
+  },
+  {
+    icon: Activity,
+    title: "Metabolic Health",
+    desc: "Meal structure designed to support steady energy and blood sugar balance.",
+  },
+  {
+    icon: CheckSquare,
+    title: "Ongoing Accountability",
+    desc: "Direct human check-ins and adjustments as your goals or schedule evolve.",
+  },
+];
 
 export default function NutritionConsultations() {
   return (
-    <div className="pt-32 pb-24 relative overflow-hidden font-body antialiased bg-background text-foreground min-h-screen">
-      <main className="max-w-6xl mx-auto px-6">
-        {/* Hero Section */}
-        <motion.section
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="grid grid-cols-1 md:grid-cols-2 gap-12 mb-32 items-center relative z-10"
-        >
+    <div className="bg-background text-foreground">
+      <div className="mx-auto max-w-6xl space-y-20 px-6 pt-28 pb-20">
+        {/* Hero */}
+        <section className="grid grid-cols-1 items-center gap-10 md:grid-cols-2">
           <div className="space-y-6 md:order-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-brand/10 border border-brand/20 rounded-full text-brand text-xs font-bold uppercase tracking-widest">
-              <Stethoscope className="w-4 h-4" />
-              Clinical Precision
+            <div className="inline-flex items-center gap-2 rounded-full border border-brand/25 bg-brand/10 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-brand">
+              <Stethoscope className="h-3.5 w-3.5" aria-hidden="true" />
+              SVMB Online Consultations
             </div>
 
-            <h1 className="font-[Syne] text-4xl md:text-6xl font-bold text-foreground leading-tight tracking-tight">
+            <h1 className="font-display text-4xl font-bold leading-tight tracking-tight text-foreground sm:text-5xl">
               1-on-1 Nutrition Consultations
             </h1>
 
-            <p className="text-lg text-muted-foreground max-w-xl leading-relaxed font-light">
-              Need a personalized meal plan? Or just the advice and expertise of
-              a certified nutritionist? Either way you are looking to book an
-              online consultation!.
+            <p className="max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+              Looking for a personalized meal plan or focused advice from a
+              certified nutritionist? Book a private online session with zero
+              subscription required.
             </p>
 
-            <div className="pt-4">
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
                 href="/consultations/nutritionists"
-                className="bg-brand text-primary-foreground px-6 py-3 rounded-xl font-bold hover:bg-card hover:text-card-foreground transition-colors inline-flex items-center gap-2 tracking-wide shadow-[0_0_15px_rgba(61,220,151,0.2)] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                className="inline-flex h-11 items-center gap-2 rounded-lg bg-brand px-6 text-sm font-semibold text-brand-foreground shadow-sm transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Book a Consultation"
               >
                 Book a Consultation
-                <ArrowRight className="w-5 h-5" />
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
+              <Button asChild variant="outline" size="lg">
+                <Link href="/services/personalized-plans">
+                  About Custom Plans
+                </Link>
+              </Button>
             </div>
           </div>
 
-          <div className="relative h-[400px] md:h-[500px] rounded-3xl overflow-hidden shadow-2xl bg-card border border-border md:order-1">
+          <div className="relative h-[340px] overflow-hidden rounded-2xl border border-border bg-card shadow-sm md:order-1 md:h-[420px]">
             <Image
-              alt="Consultation Placeholder"
-              className="object-cover opacity-80 mix-blend-luminosity"
+              alt="Online nutrition consultation session"
+              className="object-cover"
               src="/branding/Expert-call.jpg"
               fill
               sizes="(max-width: 768px) 100vw, 50vw"
               priority
             />
-            <div className="absolute inset-0 bg-brand/10 mix-blend-overlay"></div>
           </div>
-        </motion.section>
+        </section>
 
         {/* What a Consultation Includes */}
-        <motion.section
-          initial={{ opacity: 0, y: 30 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, margin: "-50px" }}
-          transition={{ duration: 0.6 }}
-          className="mb-32 bg-card rounded-[2rem] border border-border p-10 md:p-14 shadow-xl"
-        >
-          <div className="text-center mb-14">
-            <h2 className="font-[Syne] text-3xl md:text-5xl font-bold text-card-foreground mb-4 tracking-tight">
+        <section className="rounded-2xl border border-border bg-card p-8 sm:p-12 space-y-10">
+          <div className="mx-auto max-w-2xl text-center space-y-2">
+            <h2 className="font-display text-3xl font-bold tracking-tight text-card-foreground sm:text-4xl">
               What a Consultation Includes
             </h2>
-            <p className="text-base md:text-lg text-muted-foreground max-w-2xl mx-auto font-light">
-              A comprehensive approach to your nutritional health, designed for
-              lasting results.
+            <p className="text-sm text-muted-foreground sm:text-base">
+              A focused, supportive approach to your nutritional health designed
+              for steady adherence.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-10">
-            <motion.div
-              whileHover={{ y: -8 }}
-              className="flex flex-col items-center text-center space-y-4"
-            >
-              <div className="w-16 h-16 rounded-2xl bg-brand/10 flex items-center justify-center text-brand mb-2 shadow-[0_0_20px_rgba(61,220,151,0.15)]">
-                <MessageSquare className="w-8 h-8" />
-              </div>
-              <h3 className="font-[Syne] text-xl font-bold text-card-foreground">
-                Private Session
-              </h3>
-              <p className="text-sm text-muted-foreground leading-relaxed">
-                In-depth discussion of your lifestyle, dietary habits, and
-                health goals in a confidential setting.
-              </p>
-            </motion.div>
-
-            <motion.div
-              whileHover={{ y: -8 }}
-              className="flex flex-col items-center text-center space-y-4 relative z-10"
-            >
-              <div className="w-16 h-16 rounded-2xl bg-brand/10 flex items-center justify-center text-brand mb-2 shadow-[0_0_20px_rgba(61,220,151,0.15)]">
-                <ClipboardList className="w-8 h-8" />
-              </div>
-              <h3 className="font-[Syne] text-xl font-bold text-card-foreground">
-                Personalized Plan
-              </h3>
-              <p className="text-sm text-muted-foreground leading-relaxed">
-                Receive a custom dietary roadmap tailored to your specific
-                biometrics and preferences.
-              </p>
-            </motion.div>
-
-            <motion.div
-              whileHover={{ y: -8 }}
-              className="flex flex-col items-center text-center space-y-4"
-            >
-              <div className="w-16 h-16 rounded-2xl bg-brand/10 flex items-center justify-center text-brand mb-2 shadow-[0_0_20px_rgba(61,220,151,0.15)]">
-                <ListChecks className="w-8 h-8" />
-              </div>
-              <h3 className="font-[Syne] text-xl font-bold text-card-foreground">
-                Clear Structure
-              </h3>
-              <p className="text-sm text-muted-foreground leading-relaxed">
-                Actionable steps, meal guidelines, and structured milestones to
-                track your progress effectively.
-              </p>
-            </motion.div>
+          <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
+            {INCLUDES_CARDS.map((card) => {
+              const Icon = card.icon;
+              return (
+                <div
+                  key={card.title}
+                  className="flex flex-col items-center space-y-3 text-center"
+                >
+                  <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-accent text-brand">
+                    <Icon className="h-7 w-7" aria-hidden="true" />
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-card-foreground">
+                    {card.title}
+                  </h3>
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {card.desc}
+                  </p>
+                </div>
+              );
+            })}
           </div>
-        </motion.section>
+        </section>
 
-        {/* How It Works & Who This Is For */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-20 mb-32">
-          {/* How It Works */}
-          <motion.div
-            initial={{ opacity: 0, x: -20 }}
-            whileInView={{ opacity: 1, x: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.6 }}
-            className="space-y-10"
-          >
-            <h2 className="font-[Syne] text-3xl md:text-4xl font-bold text-foreground border-b border-border pb-4">
+        {/* How It Works + Who This Is For */}
+        <section className="grid grid-cols-1 gap-10 lg:grid-cols-2">
+          <div className="space-y-8">
+            <h2 className="border-b border-border pb-4 font-display text-2xl font-bold text-foreground sm:text-3xl">
               How It Works
             </h2>
-            <ol className="space-y-12 relative before:absolute before:inset-y-0 before:left-[1.35rem] before:w-px before:bg-brand/20 ml-2">
-              <li className="relative pl-16 flex flex-col gap-1">
-                <div className="absolute left-0 top-0 w-12 h-12 rounded-full bg-card border-4 border-background flex items-center justify-center font-[Syne] text-lg font-bold text-brand">
-                  1
-                </div>
-                <h3 className="text-base font-bold text-foreground mt-2 uppercase tracking-wider">
-                  Choose
-                </h3>
-                <p className="text-muted-foreground text-sm leading-relaxed">
-                  Select a nutritionist whose expertise aligns with your health
-                  goals.
-                </p>
-              </li>
-
-              <li className="relative pl-16 flex flex-col gap-1">
-                <div className="absolute left-0 top-0 w-12 h-12 rounded-full bg-card border-4 border-background flex items-center justify-center font-[Syne] text-lg font-bold text-brand">
-                  2
-                </div>
-                <h3 className="text-base font-bold text-foreground mt-2 uppercase tracking-wider">
-                  Book
-                </h3>
-                <p className="text-muted-foreground text-sm leading-relaxed">
-                  Schedule a convenient time for your initial 1-on-1 virtual or
-                  in-person consultation.
-                </p>
-              </li>
-
-              <li className="relative pl-16 flex flex-col gap-1">
-                <div className="absolute left-0 top-0 w-12 h-12 rounded-full bg-card border-4 border-background flex items-center justify-center font-[Syne] text-lg font-bold text-brand">
-                  3
-                </div>
-                <h3 className="text-base font-bold text-foreground mt-2 uppercase tracking-wider">
-                  Attend
-                </h3>
-                <p className="text-muted-foreground text-sm leading-relaxed">
-                  Meet with your nutritionist to discuss your history,
-                  challenges, and objectives.
-                </p>
-              </li>
-
-              <li className="relative pl-16 flex flex-col gap-1">
-                <div className="absolute left-0 top-0 w-12 h-12 rounded-full bg-brand border-4 border-background flex items-center justify-center font-[Syne] text-lg font-bold text-primary-foreground shadow-[0_0_15px_rgba(61,220,151,0.4)]">
-                  4
-                </div>
-                <h3 className="text-base font-bold text-foreground mt-2 uppercase tracking-wider">
-                  Receive
-                </h3>
-                <p className="text-muted-foreground text-sm leading-relaxed">
-                  Get your personalized dietary plan and begin your structured
-                  journey.
-                </p>
-              </li>
+            <ol className="space-y-6">
+              {HOW_IT_WORKS.map((step, idx) => (
+                <li key={step.num} className="flex items-start gap-4">
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full font-display text-sm font-bold ${
+                      idx === HOW_IT_WORKS.length - 1
+                        ? "bg-brand text-brand-foreground"
+                        : "border border-border bg-card text-brand"
+                    }`}
+                  >
+                    {step.num}
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-bold uppercase tracking-wider text-foreground">
+                      {step.title}
+                    </h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">
+                      {step.desc}
+                    </p>
+                  </div>
+                </li>
+              ))}
             </ol>
-          </motion.div>
+          </div>
 
-          {/* Who This Is For */}
-          <motion.div
-            initial={{ opacity: 0, x: 20 }}
-            whileInView={{ opacity: 1, x: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.6 }}
-            className="bg-card rounded-[2rem] p-10 md:p-12 flex flex-col justify-center border border-border shadow-xl"
-          >
-            <h2 className="font-[Syne] text-3xl md:text-4xl font-bold text-card-foreground mb-10 tracking-tight">
+          <div className="flex flex-col justify-center rounded-2xl border border-border bg-card p-8 space-y-8">
+            <h2 className="font-display text-2xl font-bold text-card-foreground sm:text-3xl">
               Who This Is For
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-8">
-              <div className="flex items-start gap-4">
-                <Scale className="text-brand w-6 h-6 shrink-0 mt-1" />
-                <div>
-                  <h4 className="font-bold text-card-foreground mb-1 text-sm uppercase tracking-wide">
-                    Weight Loss
-                  </h4>
-                  <p className="text-muted-foreground text-sm">
-                    Sustainable strategies over crash diets.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-4">
-                <Droplets className="text-brand w-6 h-6 shrink-0 mt-1" />
-                <div>
-                  <h4 className="font-bold text-card-foreground mb-1 text-sm uppercase tracking-wide">
-                    Hormonal Issues
-                  </h4>
-                  <p className="text-muted-foreground text-sm">
-                    Nutritional support for balance.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-4">
-                <Activity className="text-brand w-6 h-6 shrink-0 mt-1" />
-                <div>
-                  <h4 className="font-bold text-card-foreground mb-1 text-sm uppercase tracking-wide">
-                    Diabetes Mgmt
-                  </h4>
-                  <p className="text-muted-foreground text-sm">
-                    Blood sugar stabilization plans.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-4">
-                <CheckSquare className="text-brand w-6 h-6 shrink-0 mt-1" />
-                <div>
-                  <h4 className="font-bold text-card-foreground mb-1 text-sm uppercase tracking-wide">
-                    Accountability
-                  </h4>
-                  <p className="text-muted-foreground text-sm">
-                    Ongoing support and check-ins.
-                  </p>
-                </div>
-              </div>
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              {WHO_FOR.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div key={item.title} className="flex items-start gap-3">
+                    <Icon
+                      className="mt-0.5 h-5 w-5 shrink-0 text-brand"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-card-foreground">
+                        {item.title}
+                      </h3>
+                      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                        {item.desc}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          </motion.div>
-        </section>
-
-        {/* Pricing & Details Cards */}
-        <section className="mb-16">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* Pricing */}
-            <motion.div
-              whileHover={{ y: -8 }}
-              className="bg-card rounded-[2rem] border border-border p-10 shadow-xl flex flex-col justify-between min-h-[320px]"
-            >
-              <div>
-                <div className="w-14 h-14 rounded-2xl bg-brand/10 flex items-center justify-center text-brand mb-8">
-                  <CreditCard className="w-7 h-7" />
-                </div>
-                <h3 className="font-[Syne] text-2xl font-bold text-card-foreground mb-4">
-                  Pricing & Payments
-                </h3>
-                <p className="text-sm text-muted-foreground mb-8 leading-relaxed">
-                  Rates are set independently by each nutritionist. Purchased as
-                  a one-time package.
-                </p>
-              </div>
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-                className="w-full bg-transparent border border-brand text-brand px-6 py-3.5 rounded-xl font-bold hover:bg-brand hover:text-primary-foreground transition-colors tracking-wide"
-              >
-                View Providers
-              </motion.button>
-            </motion.div>
-
-            {/* Subscription */}
-            <motion.div
-              whileHover={{ y: -8 }}
-              className="bg-card rounded-[2rem] border border-border p-10 shadow-xl flex flex-col justify-between min-h-[320px]"
-            >
-              <div>
-                <div className="w-14 h-14 rounded-2xl bg-brand/10 flex items-center justify-center text-brand mb-8">
-                  <CalendarCheck className="w-7 h-7" />
-                </div>
-                <h3 className="font-[Syne] text-2xl font-bold text-card-foreground mb-4">
-                  No Subscription
-                </h3>
-                <p className="text-sm text-muted-foreground leading-relaxed">
-                  Pay only for the consultation package you need. No hidden fees
-                  or recurring charges.
-                </p>
-              </div>
-            </motion.div>
-
-            {/* Why Packages */}
-            <motion.div
-              whileHover={{ y: -8 }}
-              className="bg-card border border-brand/20 text-card-foreground rounded-[2rem] p-10 shadow-xl flex flex-col justify-between min-h-[320px]"
-            >
-              <div>
-                <div className="w-14 h-14 rounded-2xl bg-brand/10 flex items-center justify-center text-brand mb-8 shadow-[0_0_20px_rgba(61,220,151,0.15)]">
-                  <Trophy className="w-7 h-7" />
-                </div>
-                <h3 className="font-[Syne] text-2xl font-bold text-card-foreground mb-6">
-                  Why Packages?
-                </h3>
-                <ul className="text-sm text-muted-foreground space-y-4">
-                  <li className="flex items-center gap-3">
-                    <Check className="w-5 h-5 text-brand" />
-                    Clear Outcomes
-                  </li>
-                  <li className="flex items-center gap-3">
-                    <Check className="w-5 h-5 text-brand" />
-                    Fosters Commitment
-                  </li>
-                  <li className="flex items-center gap-3">
-                    <Check className="w-5 h-5 text-brand" />
-                    Measurable Results
-                  </li>
-                </ul>
-              </div>
-            </motion.div>
           </div>
         </section>
-      </main>
+
+        {/* Pricing & Package Details */}
+        <section className="grid grid-cols-1 gap-6 md:grid-cols-3">
+          <div className="flex flex-col justify-between rounded-2xl border border-border bg-card p-7 space-y-6">
+            <div className="space-y-4">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent text-brand">
+                <CreditCard className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <h3 className="font-display text-xl font-bold text-card-foreground">
+                Transparent Rates
+              </h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Each nutritionist sets their own consultation rate, displayed
+                upfront before you choose a time slot.
+              </p>
+            </div>
+            <Button asChild variant="outline" className="w-full">
+              <Link href="/consultations/nutritionists">
+                View Nutritionists
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </Button>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-2xl border border-border bg-card p-7 space-y-4">
+            <div className="space-y-4">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent text-brand">
+                <CalendarCheck className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <h3 className="font-display text-xl font-bold text-card-foreground">
+                No Subscription Needed
+              </h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Pay only for the individual consultation you book. No recurring
+                membership is required to work with a nutritionist.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-2xl border border-brand/25 bg-card p-7 space-y-4">
+            <div className="space-y-4">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent text-brand">
+                <Trophy className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <h3 className="font-display text-xl font-bold text-card-foreground">
+                Why 1-on-1 Sessions?
+              </h3>
+              <ul className="space-y-2.5 text-sm text-muted-foreground">
+                {[
+                  "Tailored to your health context",
+                  "Actionable, structured goals",
+                  "Direct practitioner follow-up",
+                ].map((point) => (
+                  <li key={point} className="flex items-center gap-2.5">
+                    <Check className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                    <span>{point}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <ServiceCrossNav currentSlug="online-consultation" />
     </div>
   );
 }

@@ -1,19 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ArrowLeft,
+  CalendarX,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
+  Loader2,
+  MailCheck,
+  Star,
   Sun,
   Sunset,
-  CheckCircle2,
-  CalendarX,
-  MailCheck,
-  Clock,
   User,
-  Loader2,
-  Star,
 } from "lucide-react";
 import { format, addDays, isSameDay, startOfDay } from "date-fns";
 import { cn } from "@/lib/utils";
@@ -26,7 +28,11 @@ import {
   resolveApiUrl,
 } from "@/lib/api";
 import { buildPaymentUrl } from "@/lib/payment";
+import { buildLoginRedirectUrl, isAuthRequiredError } from "@/lib/auth";
+import { formatCurrency, formatTimeString } from "@/lib/formatters";
 import NutritionistProfileModal from "./NutritionistProfileModal";
+import { Button } from "@/components/ui/Button";
+import { ErrorState } from "@/components/ui/ErrorState";
 
 interface TimeSlot {
   start_time: string;
@@ -53,9 +59,7 @@ interface AvailabilityResponse {
 type AvailabilityPayload =
   | TimeSlot[]
   | AvailabilityResponse
-  | {
-      results?: TimeSlot[];
-    };
+  | { results?: TimeSlot[] };
 
 interface ScheduleProps {
   nutritionistId: string;
@@ -67,7 +71,7 @@ function mapNutritionistProfile(
 ): NutritionistProfile {
   return {
     id: profile.nutritionist_id ?? fallbackId,
-    name: profile.username ?? "Unknown",
+    name: profile.username ?? "Nutritionist",
     specialization: profile.specialization_name ?? "",
     tags: [
       profile.specialization_name,
@@ -85,7 +89,10 @@ export default function ScheduleConsultation({
   nutritionistId,
 }: ScheduleProps) {
   const router = useRouter();
-  const [selectedDate, setSelectedDate] = useState<Date>(new Date());
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [selectedDate, setSelectedDate] = useState<Date>(() =>
+    startOfDay(new Date()),
+  );
   const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
   const [consultationType, setConsultationType] = useState<
     "advice_only" | "plan_included"
@@ -100,36 +107,26 @@ export default function ScheduleConsultation({
   const [isHoliday, setIsHoliday] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [requiresLoginPrompt, setRequiresLoginPrompt] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    const fetchProfile = async () => {
-      try {
-        setIsPageLoading(true);
-        const profile = await getNutritionistProfile(nutritionistId);
-        if (!isMounted) return;
-        setNutritionist(mapNutritionistProfile(profile, nutritionistId));
-        setError(null);
-      } catch (err) {
-        console.error("Failed to load profile", err);
-        if (isMounted) {
-          setError("Failed to load nutritionist profile");
-        }
-      } finally {
-        if (isMounted) {
-          setIsPageLoading(false);
-        }
-      }
-    };
-
-    void fetchProfile();
-
-    return () => {
-      isMounted = false;
-    };
+  const loadProfile = useCallback(async () => {
+    try {
+      setIsPageLoading(true);
+      const profile = await getNutritionistProfile(nutritionistId);
+      setNutritionist(mapNutritionistProfile(profile, nutritionistId));
+      setError(null);
+    } catch (err) {
+      console.error("Failed to load profile", err);
+      setError("Failed to load nutritionist profile. Please try again.");
+    } finally {
+      setIsPageLoading(false);
+    }
   }, [nutritionistId]);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
 
   useEffect(() => {
     if (!nutritionist) return;
@@ -157,13 +154,12 @@ export default function ScheduleConsultation({
         ) {
           rawSlots = payload.available_slots;
           if ("is_holiday" in payload) {
-            setIsHoliday(!!payload.is_holiday);
+            setIsHoliday(Boolean(payload.is_holiday));
           }
         } else if ("results" in payload && Array.isArray(payload.results)) {
           rawSlots = payload.results;
         }
 
-        // Split ranges into 1-hour slots
         const generatedSlots: TimeSlot[] = [];
         rawSlots.forEach((range) => {
           const [startH, startM] = range.start_time.split(":").map(Number);
@@ -171,8 +167,6 @@ export default function ScheduleConsultation({
 
           let currentH = startH;
           let currentM = startM;
-
-          // Total minutes from start of day
           const totalEndMinutes = endH * 60 + endM;
 
           while (currentH * 60 + currentM + 60 <= totalEndMinutes) {
@@ -194,27 +188,30 @@ export default function ScheduleConsultation({
         setAvailability(generatedSlots);
       } catch (err) {
         console.error("Failed to load slots", err);
-        if (isMounted) {
-          setAvailability([]);
-        }
+        if (isMounted) setAvailability([]);
       } finally {
-        if (isMounted) {
-          setIsSlotsLoading(false);
-        }
+        if (isMounted) setIsSlotsLoading(false);
       }
     };
 
     void fetchSlots();
-
     return () => {
       isMounted = false;
     };
   }, [nutritionist, nutritionistId, selectedDate]);
 
   const days = useMemo(() => {
-    const start = startOfDay(new Date());
+    const start = addDays(startOfDay(new Date()), weekOffset * 7);
     return Array.from({ length: 7 }).map((_, index) => addDays(start, index));
-  }, []);
+  }, [weekOffset]);
+
+  const shiftWeek = (delta: number) => {
+    const nextOffset = Math.max(0, weekOffset + delta);
+    setWeekOffset(nextOffset);
+    const nextStart = addDays(startOfDay(new Date()), nextOffset * 7);
+    setSelectedDate(nextStart);
+    setSelectedSlot(null);
+  };
 
   const morningSlots = availability.filter(
     (slot) => parseInt(slot.start_time.split(":")[0], 10) < 12,
@@ -225,196 +222,237 @@ export default function ScheduleConsultation({
 
   if (isPageLoading) {
     return (
-      <div className="w-full h-[60vh] flex flex-col items-center justify-center gap-4">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        <p className="text-muted-foreground animate-pulse">
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 pt-24">
+        <Loader2 className="h-8 w-8 animate-spin text-brand" />
+        <p className="text-sm text-muted-foreground">
           Loading practitioner details...
         </p>
       </div>
     );
   }
 
-  if (error && !nutritionist) {
+  if (error || !nutritionist) {
     return (
-      <div className="text-center py-24">
-        <p className="text-destructive">{error}</p>
+      <div className="mx-auto max-w-xl px-6 pt-32 pb-24">
+        <ErrorState
+          title="Practitioner unavailable"
+          message={error || "We could not load this nutritionist."}
+          onRetry={() => void loadProfile()}
+        />
+        <div className="mt-6 text-center">
+          <Button asChild variant="outline">
+            <Link href="/consultations/nutritionists">
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back to Directory
+            </Link>
+          </Button>
+        </div>
       </div>
     );
   }
 
-  const currentNutritionist = nutritionist ?? {
-    id: nutritionistId,
-    name: "Loading...",
-    specialization: "",
-    tags: [],
-    bio: "",
-    consultation_price: 0,
-    profile_image: "/placeholder-avatar.png",
-  };
+  const finalRating = Number(nutritionist.rating ?? 0);
+  const totalDue =
+    nutritionist.consultation_price +
+    (consultationType === "plan_included" ? 50 : 0);
+  const loginRedirectHref = buildLoginRedirectUrl(
+    `/consultations/schedule?id=${nutritionistId}`,
+  );
 
-  const handleContinueToPayment = () => {
-    if (!selectedSlot || !nutritionist || isRedirectingToPayment) return;
+  const handleContinueToPayment = async () => {
+    if (!selectedSlot || isRedirectingToPayment) return;
 
-    const startCheckout = async () => {
-      try {
-        setIsRedirectingToPayment(true);
-        setCheckoutError(null);
+    try {
+      setIsRedirectingToPayment(true);
+      setCheckoutError(null);
+      setRequiresLoginPrompt(false);
 
-        const session = await createCheckoutSession({
-          item_type: "CONSULTATION",
-          item_id: Number(nutritionist.id),
-          appointment_date: format(selectedDate, "yyyy-MM-dd"),
+      const formattedDate = format(selectedDate, "yyyy-MM-dd");
+      const session = await createCheckoutSession({
+        item_type: "CONSULTATION",
+        item_id: Number(nutritionist.id),
+        appointment_date: formattedDate,
+        start_time: selectedSlot.start_time,
+        end_time: selectedSlot.end_time,
+        consultation_type: consultationType,
+        metadata: {
+          appointment_date: formattedDate,
           start_time: selectedSlot.start_time,
           end_time: selectedSlot.end_time,
           consultation_type: consultationType,
-          metadata: {
-            appointment_date: format(selectedDate, "yyyy-MM-dd"),
+        },
+      });
+
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem(
+          `checkout-consultation:${session.checkout_id}`,
+          JSON.stringify({
+            appointment_date: formattedDate,
             start_time: selectedSlot.start_time,
             end_time: selectedSlot.end_time,
             consultation_type: consultationType,
-          },
-        });
+          }),
+        );
+      }
 
-        if (typeof window !== "undefined") {
-          window.sessionStorage.setItem(
-            `checkout-consultation:${session.checkout_id}`,
-            JSON.stringify({
-              appointment_date: format(selectedDate, "yyyy-MM-dd"),
-              start_time: selectedSlot.start_time,
-              end_time: selectedSlot.end_time,
-              consultation_type: consultationType,
-            }),
-          );
-        }
-
-        router.push(buildPaymentUrl(session.checkout_id));
-      } catch (checkoutIssue) {
+      router.push(buildPaymentUrl(session.checkout_id));
+    } catch (checkoutIssue) {
+      if (isAuthRequiredError(checkoutIssue)) {
+        setRequiresLoginPrompt(true);
+        setCheckoutError(null);
+      } else {
         setCheckoutError(
           extractCheckoutErrorMessage(
             checkoutIssue,
             "Failed to create checkout session. Please try again.",
           ),
         );
-        setIsRedirectingToPayment(false);
       }
-    };
-
-    void startCheckout();
+      setIsRedirectingToPayment(false);
+    }
   };
 
   return (
-    <main className="flex-grow pt-12 pb-24 px-6 max-w-7xl mx-auto w-full animate-in fade-in duration-700">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mt-8">
-        <div className="lg:col-span-8 flex flex-col gap-8">
-          <div className="flex flex-col gap-2">
-            <h1 className="font-serif text-4xl md:text-5xl font-bold tracking-tight text-foreground">
+    <div className="mx-auto w-full max-w-6xl px-6 pt-28 pb-24 text-foreground">
+      <div className="mb-6">
+        <Link
+          href="/consultations/nutritionists"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-brand"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          Back to Nutritionist Directory
+        </Link>
+      </div>
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        <div className="flex flex-col gap-8 lg:col-span-8">
+          <div className="space-y-2">
+            <h1 className="font-display text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
               Schedule Your Consultation
             </h1>
-            <p className="text-lg text-muted-foreground">
-              Book a private session for personalized nutritional guidance.
+            <p className="text-base text-muted-foreground">
+              Choose an open slot and session type for your private 1-on-1 call.
             </p>
           </div>
 
-          <section className="bg-card rounded-2xl border border-border p-6 flex flex-col sm:flex-row gap-6 items-start shadow-brand">
-            <div className="w-24 h-24 rounded-full overflow-hidden flex-shrink-0 border-2 border-primary/20">
-              <img
-                alt={currentNutritionist.name}
-                className="w-full h-full object-cover"
-                src={currentNutritionist.profile_image}
-                onError={(e) => {
-                  const target = e.currentTarget as HTMLImageElement;
-                  target.onerror = null;
-                  target.src = "/placeholder-avatar.png";
-                }}
-              />
-            </div>
-            <div className="flex flex-col w-full">
-              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-4 mb-3">
+          {/* Practitioner Summary Card */}
+          <section className="flex flex-col items-start gap-5 rounded-2xl border border-border bg-card p-6 shadow-sm sm:flex-row">
+            <img
+              alt={nutritionist.name}
+              className="h-20 w-20 shrink-0 rounded-full border border-border object-cover"
+              src={nutritionist.profile_image}
+              onError={(e) => {
+                const target = e.currentTarget as HTMLImageElement;
+                target.onerror = null;
+                target.src = "/placeholder-avatar.png";
+              }}
+            />
+            <div className="flex w-full min-w-0 flex-col gap-3">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                 <div>
-                  <h2 className="font-serif text-2xl font-bold text-foreground">
-                    {currentNutritionist.name}
+                  <h2 className="font-display text-xl font-bold text-card-foreground">
+                    {nutritionist.name}
                   </h2>
-                  <div className="flex items-center gap-3 mt-1">
-                    <p className="text-accent-foreground font-medium">
-                      {currentNutritionist.specialization}
-                    </p>
-                    {(() => {
-                      const finalRating = Number(currentNutritionist.rating ?? 0);
-                      return (
-                        <div className="flex items-center gap-1 text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-full">
-                          <Star className="w-3.5 h-3.5 fill-amber-500" />
-                          <span className="text-xs font-bold text-foreground">
-                            {finalRating > 0
-                              ? finalRating.toFixed(1)
-                              : "No reviews yet"}
-                          </span>
-                        </div>
-                      );
-                    })()}
+                  <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                    <span className="text-sm font-medium text-brand">
+                      {nutritionist.specialization}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-bold text-amber-600 dark:text-amber-400">
+                      <Star
+                        className="h-3.5 w-3.5 fill-amber-500 text-amber-500"
+                        aria-hidden="true"
+                      />
+                      {finalRating > 0
+                        ? finalRating.toFixed(1)
+                        : "No reviews yet"}
+                    </span>
                   </div>
                 </div>
-                <button
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={() => setIsProfileModalOpen(true)}
-                  className="text-sm font-semibold text-button-primary bg-accent hover:bg-primary hover:text-primary-foreground rounded-lg px-4 py-2 transition-all w-full sm:w-auto"
                 >
                   View Full Profile
-                </button>
+                </Button>
               </div>
-              <div className="flex flex-wrap gap-2 mb-4">
-                {currentNutritionist.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="bg-secondary text-secondary-foreground text-xs font-bold px-3 py-1.5 rounded-full"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
-              <p className="text-muted-foreground text-sm leading-relaxed">
-                {currentNutritionist.bio}
-              </p>
+
+              {nutritionist.tags.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {nutritionist.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-md bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+
+              {nutritionist.bio ? (
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  {nutritionist.bio}
+                </p>
+              ) : null}
             </div>
           </section>
 
-          <section className="flex flex-col gap-4 mt-2">
-            <h3 className="font-serif text-2xl font-bold text-foreground flex items-center gap-2">
-              <Clock className="w-6 h-6 text-primary" /> Choose a Time Slot
-            </h3>
+          {/* Time Slot Picker */}
+          <section className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 font-display text-xl font-bold text-foreground">
+                <Clock className="h-5 w-5 text-brand" aria-hidden="true" />
+                Choose a Time Slot
+              </h2>
+              <span className="text-xs font-medium text-muted-foreground">
+                {format(days[0], "MMM d")} – {format(days[6], "MMM d, yyyy")}
+              </span>
+            </div>
 
-            <div className="bg-card rounded-2xl border border-border overflow-hidden shadow-sm">
-              <div className="border-b border-border p-4 flex items-center justify-between bg-muted/30">
-                <button className="p-2 hover:bg-accent rounded-full transition-colors text-muted-foreground">
-                  <ChevronLeft className="w-5 h-5" />
+            <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+              <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-3 sm:px-4">
+                <button
+                  type="button"
+                  onClick={() => shiftWeek(-1)}
+                  disabled={weekOffset === 0}
+                  aria-label="Previous week"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground transition-colors hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <ChevronLeft className="h-5 w-5" aria-hidden="true" />
                 </button>
 
-                <div className="flex gap-4 overflow-x-auto py-2 custom-scrollbar px-4 w-full justify-start sm:justify-center">
+                <div className="flex flex-1 justify-start gap-2 overflow-x-auto py-1 sm:justify-center">
                   {days.map((date) => {
                     const isSelected = isSameDay(date, selectedDate);
                     return (
                       <button
                         key={date.toISOString()}
+                        type="button"
+                        aria-pressed={isSelected}
                         onClick={() => {
                           setSelectedDate(date);
                           setSelectedSlot(null);
                         }}
                         className={cn(
-                          "flex flex-col items-center justify-center min-w-14 h-14 rounded-full transition-all shrink-0",
+                          "flex h-14 min-w-13 shrink-0 flex-col items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           isSelected
-                            ? "bg-primary text-primary-foreground shadow-brand scale-110"
-                            : "hover:bg-accent text-foreground",
+                            ? "bg-brand text-brand-foreground"
+                            : "text-foreground hover:bg-accent",
                         )}
                       >
                         <span
                           className={cn(
-                            "text-[10px] font-bold uppercase",
+                            "text-[10px] font-semibold uppercase",
                             isSelected
-                              ? "text-primary-foreground/80"
+                              ? "text-brand-foreground/80"
                               : "text-muted-foreground",
                           )}
                         >
                           {format(date, "eee")}
                         </span>
-                        <span className="text-lg font-bold">
+                        <span className="text-base font-bold tabular-nums">
                           {format(date, "d")}
                         </span>
                       </button>
@@ -422,92 +460,110 @@ export default function ScheduleConsultation({
                   })}
                 </div>
 
-                <button className="p-2 hover:bg-accent rounded-full transition-colors text-muted-foreground">
-                  <ChevronRight className="w-5 h-5" />
+                <button
+                  type="button"
+                  onClick={() => shiftWeek(1)}
+                  aria-label="Next week"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <ChevronRight className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
 
-              <div className="p-6 flex flex-col gap-8 min-h-[300px]">
+              <div className="flex min-h-[260px] flex-col gap-7 p-6">
                 {isSlotsLoading ? (
-                  <div className="flex items-center justify-center py-12">
-                    <Loader2 className="w-6 h-6 animate-spin text-primary" />
-                    <span className="ml-2 text-muted-foreground">
-                      Loading available slots...
-                    </span>
+                  <div className="flex flex-1 items-center justify-center gap-2 py-10 text-muted-foreground">
+                    <Loader2 className="h-5 w-5 animate-spin text-brand" />
+                    <span className="text-sm">Loading available slots...</span>
                   </div>
                 ) : isHoliday ? (
-                  <div className="flex flex-col items-center justify-center py-12 text-center">
-                    <CalendarX className="w-12 h-12 text-muted-foreground mb-4" />
-                    <h4 className="text-lg font-bold text-foreground">
+                  <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+                    <CalendarX
+                      className="mb-3 h-10 w-10 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <h3 className="text-base font-bold text-foreground">
                       Practitioner is on Holiday
-                    </h4>
-                    <p className="text-muted-foreground max-w-xs mx-auto">
-                      {currentNutritionist.name} is not available on{" "}
-                      {format(selectedDate, "MMMM do")}. Please select another
-                      date.
+                    </h3>
+                    <p className="mt-1 max-w-xs text-sm text-muted-foreground">
+                      {nutritionist.name} is unavailable on{" "}
+                      {format(selectedDate, "MMMM do")}. Please pick another
+                      day.
                     </p>
                   </div>
                 ) : (
                   <>
                     <div>
-                      <h4 className="text-sm font-bold text-foreground mb-4 flex items-center gap-2">
-                        <Sun className="w-5 h-5 text-amber-500" /> Morning
-                        Sessions
-                      </h4>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <h3 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        <Sun className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                        Morning Sessions
+                      </h3>
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                         {morningSlots.length > 0 ? (
-                          morningSlots.map((slot) => (
-                            <button
-                              key={slot.start_time}
-                              disabled={!slot.is_available}
-                              onClick={() => setSelectedSlot(slot)}
-                              className={cn(
-                                "py-3 px-4 rounded-lg border text-sm font-semibold transition-all text-center",
-                                !slot.is_available &&
-                                  "opacity-40 cursor-not-allowed bg-muted line-through",
-                                selectedSlot?.start_time === slot.start_time
-                                  ? "bg-primary text-primary-foreground border-primary shadow-md"
-                                  : "border-border text-foreground hover:border-primary hover:text-primary",
-                              )}
-                            >
-                              {slot.start_time} AM
-                            </button>
-                          ))
+                          morningSlots.map((slot) => {
+                            const isSelected =
+                              selectedSlot?.start_time === slot.start_time;
+                            return (
+                              <button
+                                key={slot.start_time}
+                                type="button"
+                                disabled={!slot.is_available}
+                                aria-pressed={isSelected}
+                                onClick={() => setSelectedSlot(slot)}
+                                className={cn(
+                                  "rounded-lg border px-3 py-2.5 text-center text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  !slot.is_available &&
+                                    "cursor-not-allowed bg-muted text-muted-foreground line-through opacity-45",
+                                  isSelected
+                                    ? "border-brand bg-brand text-brand-foreground"
+                                    : "border-border bg-background text-foreground hover:border-brand",
+                                )}
+                              >
+                                {formatTimeString(slot.start_time)}
+                              </button>
+                            );
+                          })
                         ) : (
-                          <p className="col-span-full text-muted-foreground text-sm text-center py-4">
-                            No morning slots available for this date
+                          <p className="col-span-full py-3 text-center text-sm text-muted-foreground">
+                            No morning slots available for this date.
                           </p>
                         )}
                       </div>
                     </div>
 
                     <div>
-                      <h4 className="text-sm font-bold text-foreground mb-4 flex items-center gap-2">
-                        <Sunset className="w-5 h-5 text-orange-500" /> Afternoon
-                        Sessions
-                      </h4>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <h3 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        <Sunset className="h-4 w-4 text-orange-500" aria-hidden="true" />
+                        Afternoon & Evening Sessions
+                      </h3>
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                         {afternoonSlots.length > 0 ? (
-                          afternoonSlots.map((slot) => (
-                            <button
-                              key={slot.start_time}
-                              disabled={!slot.is_available}
-                              onClick={() => setSelectedSlot(slot)}
-                              className={cn(
-                                "py-3 px-4 rounded-lg border text-sm font-semibold transition-all text-center",
-                                !slot.is_available &&
-                                  "opacity-40 cursor-not-allowed bg-muted line-through",
-                                selectedSlot?.start_time === slot.start_time
-                                  ? "bg-primary text-primary-foreground border-primary shadow-md"
-                                  : "border-border text-foreground hover:border-primary hover:text-primary",
-                              )}
-                            >
-                              {slot.start_time} PM
-                            </button>
-                          ))
+                          afternoonSlots.map((slot) => {
+                            const isSelected =
+                              selectedSlot?.start_time === slot.start_time;
+                            return (
+                              <button
+                                key={slot.start_time}
+                                type="button"
+                                disabled={!slot.is_available}
+                                aria-pressed={isSelected}
+                                onClick={() => setSelectedSlot(slot)}
+                                className={cn(
+                                  "rounded-lg border px-3 py-2.5 text-center text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  !slot.is_available &&
+                                    "cursor-not-allowed bg-muted text-muted-foreground line-through opacity-45",
+                                  isSelected
+                                    ? "border-brand bg-brand text-brand-foreground"
+                                    : "border-border bg-background text-foreground hover:border-brand",
+                                )}
+                              >
+                                {formatTimeString(slot.start_time)}
+                              </button>
+                            );
+                          })
                         ) : (
-                          <p className="col-span-full text-muted-foreground text-sm text-center py-4">
-                            No afternoon slots available for this date
+                          <p className="col-span-full py-3 text-center text-sm text-muted-foreground">
+                            No afternoon slots available for this date.
                           </p>
                         )}
                       </div>
@@ -519,110 +575,132 @@ export default function ScheduleConsultation({
           </section>
         </div>
 
-        <div className="lg:col-span-4 flex flex-col gap-8">
-          <div className="bg-card rounded-2xl border border-border p-6 shadow-sm sticky top-8 flex flex-col gap-6">
-            <h3 className="font-serif text-xl font-bold text-foreground border-b border-border pb-4">
+        {/* Sticky Booking Summary */}
+        <aside className="lg:col-span-4">
+          <div className="flex flex-col gap-5 rounded-2xl border border-border bg-card p-6 shadow-sm lg:sticky lg:top-24">
+            <h2 className="border-b border-border pb-3 font-display text-xl font-bold text-card-foreground">
               Booking Summary
-            </h3>
+            </h2>
 
-            <div className="flex flex-col gap-3">
-              <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Session Type
-              </label>
-              <div className="grid grid-cols-2 gap-2 p-1 bg-muted rounded-xl">
+              </span>
+              <div
+                className="grid grid-cols-2 gap-1.5 rounded-lg bg-muted p-1"
+                role="group"
+                aria-label="Session type"
+              >
                 <button
+                  type="button"
+                  aria-pressed={consultationType === "advice_only"}
                   onClick={() => setConsultationType("advice_only")}
                   className={cn(
-                    "text-xs py-2 rounded-lg font-bold transition-all",
+                    "rounded-md py-2 text-xs font-semibold transition-colors",
                     consultationType === "advice_only"
-                      ? "bg-card text-primary shadow-sm"
+                      ? "bg-card text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   Advice Only
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={consultationType === "plan_included"}
                   onClick={() => setConsultationType("plan_included")}
                   className={cn(
-                    "text-xs py-2 rounded-lg font-bold transition-all",
+                    "rounded-md py-2 text-xs font-semibold transition-colors",
                     consultationType === "plan_included"
-                      ? "bg-card text-primary shadow-sm"
+                      ? "bg-card text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  With Plan
+                  With Plan (+$50)
                 </button>
               </div>
             </div>
 
-            <ul className="flex flex-col gap-4">
-              <li className="flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-primary flex-shrink-0 mt-0.5" />
-                <span className="text-foreground text-sm font-medium">
+            <ul className="space-y-3 text-sm">
+              <li className="flex items-start gap-2.5">
+                <CheckCircle2
+                  className="mt-0.5 h-4 w-4 shrink-0 text-brand"
+                  aria-hidden="true"
+                />
+                <span className="font-medium text-foreground">
                   {selectedSlot
-                    ? `Scheduled for ${format(selectedDate, "MMM do")} at ${selectedSlot.start_time}`
-                    : "No time slot selected"}
+                    ? `${format(selectedDate, "MMM d, yyyy")} at ${formatTimeString(selectedSlot.start_time)}`
+                    : "Select a time slot to continue"}
                 </span>
               </li>
-              <li className="flex items-start gap-3">
-                <User className="w-5 h-5 text-primary flex-shrink-0 mt-0.5" />
-                <span className="text-foreground text-sm font-medium">
-                  1-on-1 with {currentNutritionist.name}
+              <li className="flex items-start gap-2.5">
+                <User
+                  className="mt-0.5 h-4 w-4 shrink-0 text-brand"
+                  aria-hidden="true"
+                />
+                <span className="font-medium text-foreground">
+                  1-on-1 with {nutritionist.name}
                 </span>
               </li>
             </ul>
 
-            <div className="bg-accent p-5 rounded-xl border border-primary/10 mt-2">
-              <div className="flex justify-between items-end mb-1">
-                <span className="text-sm font-bold text-secondary-foreground">
-                  Total Due Today
+            <div className="rounded-xl border border-border bg-muted/40 p-4">
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm font-semibold text-foreground">
+                  Total Due
                 </span>
-                <span className="font-serif text-3xl text-foreground font-bold">
-                  $
-                  {(
-                    currentNutritionist.consultation_price +
-                    (consultationType === "plan_included" ? 50 : 0)
-                  ).toFixed(2)}
+                <span className="font-display text-2xl font-bold tabular-nums text-brand">
+                  {formatCurrency(totalDue)}
                 </span>
               </div>
-              <p className="text-xs text-muted-foreground text-right mt-1">
-                Final payment happens on the next secure checkout step.
+              <p className="mt-1 text-right text-xs text-muted-foreground">
+                Completed on the next secure payment step.
               </p>
             </div>
 
-            <button
+            <Button
+              type="button"
+              size="lg"
+              className="w-full"
               disabled={!selectedSlot || isRedirectingToPayment}
-              onClick={handleContinueToPayment}
-              className="bg-button-primary bg-btn-primary text-button-primary-foreground font-bold text-base py-4 px-6 rounded-xl w-full hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-brand flex items-center justify-center gap-2"
+              isLoading={isRedirectingToPayment}
+              onClick={() => void handleContinueToPayment()}
             >
-              {isRedirectingToPayment ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              ) : (
-                "Confirm & Proceed to Payment"
-              )}
-            </button>
+              {isRedirectingToPayment
+                ? "Starting Checkout..."
+                : "Confirm & Proceed to Payment"}
+            </Button>
 
-            {checkoutError ? (
-              <p className="text-sm text-destructive">{checkoutError}</p>
+            {requiresLoginPrompt ? (
+              <div className="rounded-xl border border-brand/30 bg-brand/5 p-3.5 space-y-2.5">
+                <p className="text-xs font-medium text-foreground">
+                  Please sign in to complete your booking.
+                </p>
+                <Button asChild size="sm" className="w-full">
+                  <Link href={loginRedirectHref}>Log in / Register</Link>
+                </Button>
+              </div>
             ) : null}
 
-            <div className="border-t border-border pt-6 mt-2 flex flex-col gap-4">
-              <div className="flex gap-3 items-start">
-                <CalendarX className="w-5 h-5 text-destructive flex-shrink-0" />
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Flexible rescheduling up to <strong>24 hours</strong> before
-                  the call.
-                </p>
-              </div>
-              <div className="flex gap-3 items-start">
-                <MailCheck className="w-5 h-5 text-primary flex-shrink-0" />
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Booking confirmation sent instantly via email with Zoom link.
+            {checkoutError ? (
+              <p role="alert" className="text-xs text-destructive">
+                {checkoutError}
+              </p>
+            ) : null}
+
+            <div className="space-y-3 border-t border-border pt-4 text-xs text-muted-foreground">
+              <div className="flex items-start gap-2.5">
+                <MailCheck
+                  className="mt-0.5 h-4 w-4 shrink-0 text-brand"
+                  aria-hidden="true"
+                />
+                <p>
+                  Booking details and video meeting link appear inside your SVMB
+                  dashboard once confirmed.
                 </p>
               </div>
             </div>
           </div>
-        </div>
+        </aside>
       </div>
 
       <NutritionistProfileModal
@@ -630,6 +708,6 @@ export default function ScheduleConsultation({
         isOpen={isProfileModalOpen}
         onClose={() => setIsProfileModalOpen(false)}
       />
-    </main>
+    </div>
   );
 }

@@ -1,37 +1,44 @@
-"use client";
-
-import { useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import type { Metadata } from "next";
+import { Calendar } from "lucide-react";
 import ScheduleConsultation from "@/components/scheduleconsultation";
 import { HeroHeader } from "@/components/layout/navbar";
 import FooterSection from "@/components/layout/footer";
+import { EmptyState } from "@/components/ui/EmptyState";
 
-function ScheduleContent() {
-  const searchParams = useSearchParams();
-  const nutritionistId = searchParams.get("id");
+export const metadata: Metadata = {
+  title: "Schedule Consultation",
+  description:
+    "Select an available time slot for your 1-on-1 SVMB nutrition consultation.",
+};
 
-  if (!nutritionistId) {
-    return (
-      <div className="min-h-[50vh] flex items-center justify-center">
-        <p className="text-muted-foreground">
-          Please select a nutritionist from the directory first.
-        </p>
-      </div>
-    );
-  }
+export default async function ScheduleConsultationPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ id?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const rawId = Array.isArray(params?.id) ? params.id[0] : params?.id;
+  const nutritionistId = rawId?.trim() || null;
 
-  return <ScheduleConsultation nutritionistId={nutritionistId} />;
-}
-
-export default function ConsultationPage() {
   return (
-    <main className="dark min-h-screen text-foreground selection:bg-primary/30 selection:text-primary">
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
       <HeroHeader />
-      {/* Suspense is required when using useSearchParams in Next.js */}
-      <Suspense fallback={<div className="h-screen animate-pulse bg-muted" />}>
-        <ScheduleContent />
-      </Suspense>
+      <main className="flex-1">
+        {nutritionistId ? (
+          <ScheduleConsultation nutritionistId={nutritionistId} />
+        ) : (
+          <div className="mx-auto max-w-xl px-6 pt-36 pb-24">
+            <EmptyState
+              icon={<Calendar className="h-6 w-6" aria-hidden="true" />}
+              title="No nutritionist selected"
+              description="Choose a certified nutritionist from the directory first to view their open time slots and book a session."
+              actionLabel="Browse Nutritionists"
+              actionHref="/consultations/nutritionists"
+            />
+          </div>
+        )}
+      </main>
       <FooterSection />
-    </main>
+    </div>
   );
 }

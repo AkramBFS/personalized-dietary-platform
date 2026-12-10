@@ -3,19 +3,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { motion } from "framer-motion";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowRight,
   BadgeCheck,
   Calendar,
-  DollarSign,
   Filter,
   Leaf,
   Loader2,
+  MessageSquare,
   Search,
+  ShoppingBag,
   Star,
-  Stethoscope,
-  UserRound,
 } from "lucide-react";
 import {
   buildMarketplacePlanHref,
@@ -28,7 +27,13 @@ import {
   getSpecializations,
   LookupItem,
 } from "@/lib/lookups";
+import { useDebounce } from "@/hooks/use-debounce";
+import { formatCurrency } from "@/lib/formatters";
 import { Input } from "@/components/ui/Input";
+import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { ServiceCrossNav } from "@/components/services/ServiceCrossNav";
 import {
   Select,
   SelectContent,
@@ -50,15 +55,10 @@ const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
   { value: "price_desc", label: "Price: High to Low" },
 ];
 
-const FALLBACK_CARD_IMAGE =
-  "https://images.unsplash.com/photo-1490645935967-10de6ba17061?auto=format&fit=crop&w=1200&q=80";
+const FALLBACK_CARD_IMAGE = "/branding/marketplace.png";
 
 function isSeasonalPlan(plan: MarketplacePlanListItem) {
   return plan.category === "seasonal";
-}
-
-function formatPrice(price: number) {
-  return `$${price.toFixed(2)}`;
 }
 
 function formatDuration(days: number) {
@@ -90,114 +90,95 @@ function PlanCard({
   const href = buildMarketplacePlanHref(plan);
   const badgeText = isSeasonalPlan(plan)
     ? "Seasonal"
-    : plan.specialization_name || "Clinical Plan";
-
+    : plan.specialization_name || "Nutrition Plan";
   const finalRating = Number(plan.rating_avg ?? 0);
 
   return (
     <Link
       href={href}
-      className={compact ? "h-full" : ""}
+      className="group block h-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       id={`${compact ? "seasonal" : "plan"}-card-${plan.id}`}
     >
-      <motion.div
-        initial={{ opacity: 0, y: 24 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true }}
-        className="bg-card rounded-2xl overflow-hidden shadow-sm border border-border hover:shadow-xl transition-all duration-300 h-full flex flex-col group cursor-pointer"
-      >
+      <article className="flex h-full flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-colors hover:border-brand/50">
         <div
-          className={
-            compact
-              ? "relative h-48 overflow-hidden bg-muted"
-              : "relative h-60 overflow-hidden bg-muted"
-          }
+          className={`relative overflow-hidden bg-muted ${compact ? "h-44" : "h-52"}`}
         >
           <Image
             alt={plan.title}
-            className="object-cover transition-transform duration-700 group-hover:scale-110"
+            className="object-cover transition-transform duration-500 group-hover:scale-105"
             src={imageSrc}
             fill
             sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
           />
-          <div className="absolute top-4 left-4 bg-card/95 text-foreground backdrop-blur-md px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider flex items-center shadow-sm gap-1.5">
+          <div className="absolute left-3.5 top-3.5 inline-flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-foreground backdrop-blur-sm">
             {isSeasonalPlan(plan) ? (
-              <Leaf className="w-4 h-4" />
+              <Leaf className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
             ) : (
-              <BadgeCheck className="w-4 h-4" />
+              <BadgeCheck className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
             )}
             {badgeText}
           </div>
         </div>
 
-        <div className="p-6 flex-grow flex flex-col">
-          <div className="flex justify-between items-start mb-3 gap-4">
-            <h3
-              className={
-                compact
-                  ? "text-lg font-bold text-foreground line-clamp-2 leading-tight"
-                  : "text-xl font-bold text-foreground line-clamp-2 leading-tight"
-              }
-            >
+        <div className="flex flex-1 flex-col p-5">
+          <div className="mb-2.5 flex items-start justify-between gap-3">
+            <h3 className="line-clamp-2 text-lg font-bold leading-snug text-card-foreground group-hover:text-brand transition-colors">
               {plan.title}
             </h3>
-            <span
-              className={
-                compact
-                  ? "text-base font-bold text-primary shrink-0"
-                  : "text-lg font-bold text-primary shrink-0"
-              }
-            >
-              {formatPrice(plan.price)}
+            <span className="shrink-0 text-base font-bold tabular-nums text-brand">
+              {formatCurrency(plan.price)}
             </span>
           </div>
 
-          <p
-            className={
-              compact
-                ? "text-sm text-muted-foreground mb-5 line-clamp-3 leading-relaxed"
-                : "text-muted-foreground mb-6 line-clamp-3 leading-relaxed"
-            }
-          >
+          <p className="mb-4 line-clamp-3 text-sm leading-relaxed text-muted-foreground">
             {plan.description}
           </p>
 
-          <div className="grid grid-cols-2 gap-3 text-xs text-muted-foreground mb-5">
-            <div className="flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-brand" />
+          <div className="mb-4 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+            <div className="flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5 text-brand shrink-0" aria-hidden="true" />
               <span>{formatDuration(plan.duration_days)}</span>
             </div>
-            <div className="flex items-center gap-2">
-              <DollarSign className="w-4 h-4 text-brand" />
-              <span>{plan.free_consultations_per_week} free consults/week</span>
+            <div className="flex items-center gap-1.5">
+              <MessageSquare className="h-3.5 w-3.5 text-brand shrink-0" aria-hidden="true" />
+              <span>
+                {plan.free_consultations_per_week} free consult
+                {plan.free_consultations_per_week === 1 ? "" : "s"}/wk
+              </span>
             </div>
           </div>
 
-          <div className="mt-auto pt-5 border-t border-border flex items-center justify-between gap-3">
+          <div className="mt-auto flex items-center justify-between gap-3 border-t border-border pt-4">
             <div className="min-w-0">
-              <p className="text-sm font-bold text-foreground truncate">
+              <p className="truncate text-sm font-semibold text-card-foreground">
                 {plan.nutritionist_username}
               </p>
-              <p className="text-xs text-muted-foreground truncate">
-                {plan.specialization_name || "Nutritionist"}
+              <p className="truncate text-xs text-muted-foreground">
+                {plan.specialization_name || "Certified Nutritionist"}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Star className="w-4 h-4 fill-primary text-primary" />
-              <span className="text-sm font-semibold text-muted-foreground">
-                {finalRating > 0
-                  ? finalRating.toFixed(1)
-                  : "No reviews"}
+            <div className="flex shrink-0 items-center gap-1">
+              <Star
+                className="h-4 w-4 fill-amber-500 text-amber-500"
+                aria-hidden="true"
+              />
+              <span className="text-xs font-semibold text-muted-foreground">
+                {finalRating > 0 ? finalRating.toFixed(1) : "New"}
               </span>
             </div>
           </div>
         </div>
-      </motion.div>
+      </article>
     </Link>
   );
 }
 
 export default function PlanMarketplace() {
+  const searchParams = useSearchParams();
+  const initialTab =
+    searchParams?.get("tab") === "seasonal" ? "seasonal" : "all";
+
+  const [activeTab, setActiveTab] = useState<"all" | "seasonal">(initialTab);
   const [regularPlans, setRegularPlans] = useState<MarketplacePlanListItem[]>(
     [],
   );
@@ -216,17 +197,31 @@ export default function PlanMarketplace() {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isSeasonalLoading, setIsSeasonalLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
   const regularPlansRef = useRef<MarketplacePlanListItem[]>([]);
   const nextRegularPageRef = useRef(1);
   const regularRequestIdRef = useRef(0);
   const seasonalRequestIdRef = useRef(0);
 
+  const debouncedMinPrice = useDebounce(minPriceInput, 350);
+  const debouncedMaxPrice = useDebounce(maxPriceInput, 350);
+
   const parsedSpecializationId =
     selectedSpecialization !== "all"
       ? Number(selectedSpecialization)
       : undefined;
-  const parsedMinPrice = minPriceInput ? Number(minPriceInput) : undefined;
-  const parsedMaxPrice = maxPriceInput ? Number(maxPriceInput) : undefined;
+  const parsedMinPrice =
+    debouncedMinPrice && Number.isFinite(Number(debouncedMinPrice))
+      ? Number(debouncedMinPrice)
+      : undefined;
+  const parsedMaxPrice =
+    debouncedMaxPrice && Number.isFinite(Number(debouncedMaxPrice))
+      ? Number(debouncedMaxPrice)
+      : undefined;
+
+  useEffect(() => {
+    setActiveTab(searchParams?.get("tab") === "seasonal" ? "seasonal" : "all");
+  }, [searchParams]);
 
   useEffect(() => {
     regularPlansRef.current = regularPlans;
@@ -241,7 +236,6 @@ export default function PlanMarketplace() {
       await bootstrapLookups();
       setSpecializations(getSpecializations());
     };
-
     void loadSpecializations();
   }, []);
 
@@ -261,7 +255,6 @@ export default function PlanMarketplace() {
       } else {
         setIsLoadingMore(true);
       }
-
       setError(null);
 
       try {
@@ -290,10 +283,7 @@ export default function PlanMarketplace() {
             didFindRegularPlans = true;
           }
 
-          if (pageToFetch >= lastKnownTotalPages) {
-            break;
-          }
-
+          if (pageToFetch >= lastKnownTotalPages) break;
           pageToFetch += 1;
         }
 
@@ -356,7 +346,6 @@ export default function PlanMarketplace() {
             if (!isSeasonalPlan(plan) || knownIds.has(plan.id)) continue;
             collected.push(plan);
             knownIds.add(plan.id);
-
             if (collected.length >= SEASONAL_LIMIT) break;
           }
 
@@ -383,354 +372,373 @@ export default function PlanMarketplace() {
     [regularPlans, searchQuery],
   );
 
-  return (
-    <div className="bg-background text-foreground font-sans min-h-screen flex flex-col">
-      <main className="flex-grow w-full max-w-[1280px] mx-auto px-6 md:px-8 py-12 flex flex-col gap-20 mt-8">
-        <motion.section
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="relative rounded-3xl overflow-hidden min-h-[480px] flex items-center shadow-xl group bg-secondary"
-        >
-          <div className="absolute inset-0 bg-gradient-to-r from-background/80 via-background/50 to-transparent z-10 pointer-events-none" />
+  const visibleSeasonalPlans = useMemo(
+    () => seasonalPlans.filter((plan) => planMatchesSearch(plan, searchQuery)),
+    [seasonalPlans, searchQuery],
+  );
 
+  const resetFilters = () => {
+    setSearchQuery("");
+    setSelectedSpecialization("all");
+    setMinPriceInput("");
+    setMaxPriceInput("");
+    setSortOption("newest");
+  };
+
+  return (
+    <div className="bg-background text-foreground">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-16 px-6 pt-28 pb-20">
+        {/* Hero */}
+        <section className="relative flex min-h-[380px] items-center overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
           <Image
-            alt="Fresh healthy salad spread placeholder"
-            className="object-cover z-0 opacity-90 transition-transform duration-700 ease-out group-hover:scale-105"
-            src="https://images.unsplash.com/photo-1490645935967-10de6ba17061?auto=format&fit=crop&w=2070&q=80"
+            alt="Nutritious prepared meals available through SVMB plans"
+            className="z-0 object-cover opacity-85"
+            src="/branding/marketplace.png"
             fill
             priority
             sizes="100vw"
           />
+          <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-r from-background/95 via-background/80 to-background/30" />
 
-          <div className="relative z-20 text-left max-w-2xl px-8 md:px-16 py-12">
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.1 }}
-            >
-              <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-brand/20 border border-brand/30 text-brand text-sm font-semibold tracking-wide mb-6 backdrop-blur-md">
-                <BadgeCheck className="w-4 h-4" />
-                Evidence-Based Protocols
-              </span>
-            </motion.div>
+          <div className="relative z-20 max-w-2xl px-6 py-12 sm:px-12 space-y-5">
+            <span className="inline-flex items-center gap-2 rounded-full border border-brand/30 bg-brand/10 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-brand">
+              <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              SVMB Plan Marketplace
+            </span>
 
-            <motion.h1
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
-              className="text-4xl md:text-5xl lg:text-6xl font-extrabold text-foreground leading-tight mb-6 tracking-tight"
-            >
-              Curated <span className="text-brand">Clinical</span>
-              <br />
-              Nutrition
-            </motion.h1>
+            <h1 className="font-display text-4xl font-bold leading-tight tracking-tight text-foreground sm:text-5xl">
+              Curated <span className="text-brand">Clinical</span> Nutrition
+              Plans
+            </h1>
 
-            <motion.p
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.3 }}
-              className="text-lg md:text-xl text-muted-foreground mb-10 leading-relaxed max-w-xl font-light"
-            >
-              Discover evidence-based meal plans designed by registered
-              dietitians and medical experts to meet your specific health goals.
-            </motion.p>
+            <p className="max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+              Ready-to-follow meal protocols created by certified SVMB
+              nutritionists. Purchase once — no subscription required.
+            </p>
 
-            <motion.a
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.4 }}
-              className="group inline-flex items-center gap-3 bg-button-primary bg-btn-primary text-button-primary-foreground px-8 py-4 rounded-full font-semibold hover:opacity-90 transition-all duration-300 shadow-brand"
-              href="#regular-marketplace-plans"
-              id="explore-plans-btn"
-            >
-              Explore Plans
-              <ArrowRight className="w-5 h-5 transition-transform duration-300 group-hover:translate-x-1" />
-            </motion.a>
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <a
+                href="#regular-marketplace-plans"
+                id="explore-plans-btn"
+                className="inline-flex h-11 items-center gap-2 rounded-lg bg-btn-primary px-6 text-sm font-semibold text-button-primary-foreground shadow-sm transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Explore Plans
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </a>
+              <Button asChild variant="outline" size="lg">
+                <Link href="/consultations">Want 1-on-1 Coaching?</Link>
+              </Button>
+            </div>
           </div>
-        </motion.section>
+        </section>
 
-        <section id="regular-marketplace-plans">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-10 gap-4">
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true }}
-            >
-              <h2 className="text-3xl font-bold text-foreground tracking-tight">
-                Featured Clinical Plans
+        {/* Category Tabs */}
+        <div
+          id="regular-marketplace-plans"
+          className="scroll-mt-24 space-y-8"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+                {activeTab === "seasonal"
+                  ? "Seasonal Programs"
+                  : "Browse Approved Plans"}
               </h2>
-              <p className="text-muted-foreground mt-2 text-lg">
-                Browse approved plans from nutritionists across the marketplace.
+              <p className="mt-1 text-sm text-muted-foreground sm:text-base">
+                {activeTab === "seasonal"
+                  ? "Time-specific standalone plans for Ramadan fasting and seasonal routine shifts."
+                  : "Filter nutritionist-authored protocols by specialty, budget, and rating."}
               </p>
-            </motion.div>
-          </div>
-
-          <div className="bg-card rounded-3xl border border-border shadow-sm p-6 md:p-8 mb-10">
-            <div className="flex items-center gap-3 mb-6">
-              <Filter className="w-5 h-5 text-brand" />
-              <h3 className="text-xl font-bold text-foreground">
-                Refine Plans
-              </h3>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+            <div
+              role="tablist"
+              aria-label="Marketplace plan categories"
+              className="inline-flex w-fit rounded-lg border border-border bg-muted p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "all"}
+                onClick={() => setActiveTab("all")}
+                className={`rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
+                  activeTab === "all"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                All Plans
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "seasonal"}
+                onClick={() => setActiveTab("seasonal")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
+                  activeTab === "seasonal"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Leaf className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                Seasonal Programs
+              </button>
+            </div>
+          </div>
+
+          {/* Filters */}
+          <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
+            <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-card-foreground">
+              <Filter className="h-4 w-4 text-brand" aria-hidden="true" />
+              Filter Plans
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-6">
               <div className="xl:col-span-2">
                 <label
-                  className="text-sm font-semibold text-foreground mb-2 block"
                   htmlFor="marketplace-search"
+                  className="mb-1.5 block text-xs font-semibold text-foreground"
                 >
-                  Search loaded plans
+                  Search
                 </label>
                 <div className="relative">
-                  <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden="true"
+                  />
                   <Input
                     id="marketplace-search"
-                    className="pl-10 h-11 bg-background"
-                    placeholder="Search by title, description, specialization..."
+                    className="h-10 pl-9"
+                    placeholder="Title, goal, or nutritionist..."
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="text-sm font-semibold text-foreground mb-2 block">
-                  Specialization
-                </label>
-                <Select
-                  value={selectedSpecialization}
-                  onValueChange={setSelectedSpecialization}
-                >
-                  <SelectTrigger className="w-full h-11 bg-background">
-                    <SelectValue placeholder="All specializations" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All specializations</SelectItem>
-                    {specializations.map((specialization) => (
-                      <SelectItem
-                        key={specialization.id}
-                        value={String(specialization.id)}
+              {activeTab === "all" ? (
+                <>
+                  <div>
+                    <label
+                      htmlFor="marketplace-spec"
+                      className="mb-1.5 block text-xs font-semibold text-foreground"
+                    >
+                      Specialization
+                    </label>
+                    <Select
+                      value={selectedSpecialization}
+                      onValueChange={setSelectedSpecialization}
+                    >
+                      <SelectTrigger
+                        id="marketplace-spec"
+                        className="h-10 w-full bg-background"
                       >
-                        {specialization.name ||
-                          specialization.label ||
-                          specialization.value ||
-                          `Specialization ${specialization.id}`}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                        <SelectValue placeholder="All specializations" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All specializations</SelectItem>
+                        {specializations.map((specialization) => (
+                          <SelectItem
+                            key={specialization.id}
+                            value={String(specialization.id)}
+                          >
+                            {specialization.name ||
+                              specialization.label ||
+                              specialization.value ||
+                              `Specialization ${specialization.id}`}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
 
-              <div>
-                <label
-                  className="text-sm font-semibold text-foreground mb-2 block"
-                  htmlFor="marketplace-min-price"
-                >
-                  Min Price
-                </label>
-                <Input
-                  id="marketplace-min-price"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  className="h-11 bg-background"
-                  placeholder="0.00"
-                  value={minPriceInput}
-                  onChange={(event) => setMinPriceInput(event.target.value)}
-                />
-              </div>
+                  <div>
+                    <label
+                      htmlFor="marketplace-min-price"
+                      className="mb-1.5 block text-xs font-semibold text-foreground"
+                    >
+                      Min Price ($)
+                    </label>
+                    <Input
+                      id="marketplace-min-price"
+                      type="number"
+                      min="0"
+                      step="1"
+                      className="h-10"
+                      placeholder="0"
+                      value={minPriceInput}
+                      onChange={(event) => setMinPriceInput(event.target.value)}
+                    />
+                  </div>
 
-              <div>
-                <label
-                  className="text-sm font-semibold text-foreground mb-2 block"
-                  htmlFor="marketplace-max-price"
-                >
-                  Max Price
-                </label>
-                <Input
-                  id="marketplace-max-price"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  className="h-11 bg-background"
-                  placeholder="200.00"
-                  value={maxPriceInput}
-                  onChange={(event) => setMaxPriceInput(event.target.value)}
-                />
-              </div>
+                  <div>
+                    <label
+                      htmlFor="marketplace-max-price"
+                      className="mb-1.5 block text-xs font-semibold text-foreground"
+                    >
+                      Max Price ($)
+                    </label>
+                    <Input
+                      id="marketplace-max-price"
+                      type="number"
+                      min="0"
+                      step="1"
+                      className="h-10"
+                      placeholder="200"
+                      value={maxPriceInput}
+                      onChange={(event) => setMaxPriceInput(event.target.value)}
+                    />
+                  </div>
 
-              <div>
-                <label className="text-sm font-semibold text-foreground mb-2 block">
-                  Sort
-                </label>
-                <Select
-                  value={sortOption}
-                  onValueChange={(value) => setSortOption(value as SortOption)}
-                >
-                  <SelectTrigger className="w-full h-11 bg-background">
-                    <SelectValue placeholder="Newest" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SORT_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                  <div>
+                    <label
+                      htmlFor="marketplace-sort"
+                      className="mb-1.5 block text-xs font-semibold text-foreground"
+                    >
+                      Sort By
+                    </label>
+                    <Select
+                      value={sortOption}
+                      onValueChange={(value) =>
+                        setSortOption(value as SortOption)
+                      }
+                    >
+                      <SelectTrigger
+                        id="marketplace-sort"
+                        className="h-10 w-full bg-background"
+                      >
+                        <SelectValue placeholder="Newest" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SORT_OPTIONS.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </>
+              ) : null}
             </div>
           </div>
 
-          {error ? (
-            <div className="bg-card rounded-2xl border border-destructive/20 p-8 text-center">
-              <p className="text-destructive font-semibold">{error}</p>
-            </div>
+          {/* Primary Tab Grid */}
+          {activeTab === "seasonal" ? (
+            isSeasonalLoading ? (
+              <div className="flex items-center justify-center gap-3 rounded-xl border border-border bg-card py-14 text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin text-brand" />
+                <span className="text-sm">Loading seasonal programs...</span>
+              </div>
+            ) : visibleSeasonalPlans.length === 0 ? (
+              <EmptyState
+                icon={<Leaf className="h-6 w-6" aria-hidden="true" />}
+                title="No seasonal plans available right now"
+                description="Browse our full catalog of nutritionist-authored plans or check back soon for upcoming seasonal releases."
+                actionLabel="View All Plans"
+                onAction={() => setActiveTab("all")}
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+                {visibleSeasonalPlans.map((plan) => (
+                  <PlanCard key={plan.id} plan={plan} />
+                ))}
+              </div>
+            )
+          ) : error ? (
+            <ErrorState
+              title="Could not load marketplace plans"
+              message={error}
+              onRetry={() => void loadRegularPlans(true)}
+            />
           ) : isInitialLoading ? (
-            <div className="bg-card rounded-2xl border border-border p-12 flex flex-col items-center justify-center gap-4">
-              <Loader2 className="w-10 h-10 text-brand animate-spin" />
-              <p className="text-muted-foreground">
-                Loading marketplace plans...
-              </p>
+            <div className="flex items-center justify-center gap-3 rounded-xl border border-border bg-card py-16 text-muted-foreground">
+              <Loader2 className="h-6 w-6 animate-spin text-brand" />
+              <span className="text-sm">Loading marketplace plans...</span>
             </div>
           ) : visibleRegularPlans.length === 0 ? (
-            <div className="bg-card rounded-2xl border border-border p-12 text-center">
-              <p className="text-lg font-semibold text-foreground mb-2">
-                No plans match your current filters.
-              </p>
-              <p className="text-muted-foreground">
-                Try adjusting the price range, specialization, or search terms.
-              </p>
-            </div>
+            <EmptyState
+              icon={<ShoppingBag className="h-6 w-6" aria-hidden="true" />}
+              title="No plans match your filters"
+              description="Try widening your price range, clearing the search term, or switching specializations."
+              actionLabel="Reset Filters"
+              onAction={resetFilters}
+            />
           ) : (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
                 {visibleRegularPlans.map((plan) => (
                   <PlanCard key={plan.id} plan={plan} />
                 ))}
               </div>
 
-              <motion.div
-                initial={{ opacity: 0 }}
-                whileInView={{ opacity: 1 }}
-                viewport={{ once: true }}
-                className="flex justify-center mt-16"
-              >
+              <div className="flex justify-center pt-4">
                 {hasMoreRegular ? (
-                  <button
-                    className="group relative inline-flex items-center justify-center gap-2 px-10 py-3.5 text-base font-semibold text-primary transition-all duration-300 bg-card border-2 border-primary rounded-full hover:bg-primary hover:text-primary-foreground hover:shadow-lg hover:shadow-primary/20 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                  <Button
                     id="load-more-plans-btn"
-                    onClick={() => void loadRegularPlans(false)}
-                    disabled={isLoadingMore}
                     type="button"
+                    variant="outline"
+                    size="lg"
+                    onClick={() => void loadRegularPlans(false)}
+                    isLoading={isLoadingMore}
                   >
-                    {isLoadingMore ? (
-                      <>
-                        <Loader2 className="w-5 h-5 animate-spin" />
-                        <span>Loading More</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Load More Plans</span>
-                        <Loader2 className="w-5 h-5 transition-transform duration-500 group-hover:rotate-180" />
-                      </>
-                    )}
-                  </button>
+                    {isLoadingMore ? "Loading More..." : "Load More Plans"}
+                  </Button>
                 ) : (
-                  <p className="text-sm text-muted-foreground">
-                    You’ve reached the end of the currently available regular
-                    plans.
+                  <p className="text-xs text-muted-foreground">
+                    Showing all available plans matching your current filters.
                   </p>
                 )}
-              </motion.div>
+              </div>
             </>
           )}
-        </section>
+        </div>
 
-        <section>
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-10 gap-4">
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true }}
-            >
-              <h2 className="text-3xl font-bold text-foreground tracking-tight">
-                Seasonal Offerings
-              </h2>
-              <p className="text-muted-foreground mt-2 text-lg">
-                Limited-time protocols curated around seasonal nutrition needs.
-              </p>
-            </motion.div>
-          </div>
-
-          {isSeasonalLoading ? (
-            <div className="bg-card rounded-2xl border border-border p-10 flex items-center justify-center gap-3">
-              <Loader2 className="w-6 h-6 text-brand animate-spin" />
-              <p className="text-muted-foreground">Loading seasonal plans...</p>
-            </div>
-          ) : seasonalPlans.length === 0 ? (
-            <div className="bg-card rounded-2xl border border-border p-10 text-center">
-              <p className="text-muted-foreground">
-                No seasonal plans are available right now.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8">
-              {seasonalPlans.map((plan) => (
-                <PlanCard key={plan.id} plan={plan} compact />
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="bg-card rounded-3xl border border-border p-8 md:p-10 shadow-sm">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-full bg-brand/10 border border-brand/20 flex items-center justify-center">
-                <Stethoscope className="w-6 h-6 text-brand" />
-              </div>
+        {/* Seasonal Offerings section when on All Plans */}
+        {activeTab === "all" ? (
+          <section id="seasonal-offerings" className="space-y-6 border-t border-border pt-12">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <h3 className="font-bold text-foreground mb-1">
-                  Professional Guidance
-                </h3>
-                <p className="text-sm text-muted-foreground">
-                  Every listed plan comes from an approved nutrition
-                  professional.
+                <h2 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+                  Seasonal Offerings
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Limited-period protocols designed around fasting and seasonal
+                  shifts.
                 </p>
               </div>
+              <Link
+                href="/services/seasonal-programs"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand hover:underline underline-offset-4"
+              >
+                About Seasonal Programs
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
             </div>
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-full bg-brand/10 border border-brand/20 flex items-center justify-center">
-                <UserRound className="w-6 h-6 text-brand" />
+
+            {isSeasonalLoading ? (
+              <div className="flex items-center justify-center gap-3 rounded-xl border border-border bg-card py-12 text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin text-brand" />
+                <span className="text-sm">Loading seasonal plans...</span>
               </div>
-              <div>
-                <h3 className="font-bold text-foreground mb-1">
-                  Visible Expertise
-                </h3>
-                <p className="text-sm text-muted-foreground">
-                  Compare specialties, ratings, pricing, and free consultations
-                  before choosing.
-                </p>
+            ) : seasonalPlans.length === 0 ? (
+              <EmptyState
+                icon={<Leaf className="h-6 w-6" aria-hidden="true" />}
+                title="No seasonal plans published right now"
+                description="Check back ahead of Ramadan or upcoming seasonal transitions."
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+                {seasonalPlans.map((plan) => (
+                  <PlanCard key={plan.id} plan={plan} compact />
+                ))}
               </div>
-            </div>
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-full bg-brand/10 border border-brand/20 flex items-center justify-center">
-                <BadgeCheck className="w-6 h-6 text-brand" />
-              </div>
-              <div>
-                <h3 className="font-bold text-foreground mb-1">
-                  Structured Meal Plans
-                </h3>
-                <p className="text-sm text-muted-foreground">
-                  Review full plan details, day-by-day meals, and included
-                  guidance before payment.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-      </main>
+            )}
+          </section>
+        ) : null}
+      </div>
+
+      <ServiceCrossNav currentSlug="plan-marketplace" />
     </div>
   );
 }

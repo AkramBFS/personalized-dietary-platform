@@ -1,20 +1,28 @@
-
-"use client";
-import React from "react";
+import type { Metadata } from "next";
 import { HeroHeader } from "@/components/layout/navbar";
 import FooterSection from "@/components/layout/footer";
 import SingleMarketPlacePlanComponent from "@/components/SingleMarketPlacePlanComponent";
 
-// Use React.use() to unwrap params in Client Components in Next.js 15+
-export default function MarketplacePage({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = React.use(params);
+export const metadata: Metadata = {
+  title: "Meal Plan Details",
+  description:
+    "Preview schedule details, nutritionist credentials, and pricing for an SVMB meal plan.",
+};
+
+export default async function SingleMarketplacePlanPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  const { slug } = await params;
 
   return (
-    <main>
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
       <HeroHeader />
-      {/* Pass the slug down so the component knows which plan to show */}
-      <SingleMarketPlacePlanComponent slug={slug} />
+      <main className="flex-1">
+        <SingleMarketPlacePlanComponent slug={slug} />
+      </main>
       <FooterSection />
-    </main>
+    </div>
   );
-}
+}

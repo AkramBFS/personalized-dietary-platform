@@ -1,22 +1,24 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
-  CheckCircle,
-  Zap,
-  Sparkles,
+  Activity,
+  ArrowRight,
+  CheckCircle2,
   LineChart,
   MessageSquare,
-  Activity,
+  Sparkles,
+  Zap,
 } from "lucide-react";
-import { motion } from "framer-motion";
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { Button } from "@/components/ui/Button";
 import {
   createCheckoutSession,
   extractCheckoutErrorMessage,
@@ -28,6 +30,9 @@ import {
   getSubscriptionCheckoutItemId,
   SubscriptionPlanType,
 } from "@/lib/payment";
+import { buildLoginRedirectUrl, isAuthRequiredError } from "@/lib/auth";
+import { formatCurrency } from "@/lib/formatters";
+import { BRAND_NAME } from "@/lib/brand";
 
 type FaqItem = {
   id: string;
@@ -35,10 +40,60 @@ type FaqItem = {
   answer: string;
 };
 
+const FAQ_ITEMS: FaqItem[] = [
+  {
+    id: "item-1",
+    question: "Is my payment information secure?",
+    answer:
+      "Payments are processed securely via Stripe Elements. Your card details are tokenized directly in your browser and never touch SVMB servers.",
+  },
+  {
+    id: "item-2",
+    question: "Do I need a subscription to book a consultation or buy a meal plan?",
+    answer:
+      "No. Online consultations and marketplace meal plans are standalone one-time purchases. SVMB Pro is an optional subscription specifically for AI meal photo tracking and Pro insights.",
+  },
+  {
+    id: "item-3",
+    question: "What payment methods are supported?",
+    answer:
+      "We accept major credit and debit cards (such as Visa, Mastercard, and American Express) processed securely through Stripe.",
+  },
+  {
+    id: "item-4",
+    question: "How do I manage or ask questions about my billing?",
+    answer:
+      "You can view your active subscription status, expiration date, and downloadable invoices directly inside your client dashboard, or contact SVMB Support for billing assistance.",
+  },
+];
+
+const FEATURE_CARDS = [
+  {
+    icon: Zap,
+    title: "AI Meal Estimation",
+    desc: "Upload a meal photo to receive editable calorie and macronutrient estimates in seconds.",
+  },
+  {
+    icon: Sparkles,
+    title: "SVMB Nutrition Assistant",
+    desc: "Get guided platform answers and nutrition workflow assistance whenever you need it.",
+  },
+  {
+    icon: Activity,
+    title: "Intake History & Trends",
+    desc: "Combine AI scans and manual meal entries inside a unified daily tracker and history log.",
+  },
+];
+
 export default function SubscriptionPlans() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const highlightedPlan = searchParams?.get("plan");
+
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [checkoutPlan, setCheckoutPlan] = useState<SubscriptionPlanType | null>(null);
+  const [requiresLoginPrompt, setRequiresLoginPrompt] = useState(false);
+  const [checkoutPlan, setCheckoutPlan] =
+    useState<SubscriptionPlanType | null>(null);
   const [prices, setPrices] = useState({
     monthly: getSubscriptionAmount("monthly"),
     yearly: getSubscriptionAmount("yearly"),
@@ -55,358 +110,323 @@ export default function SubscriptionPlans() {
     });
   }, []);
 
+  const annualBaseline = prices.monthly * 12;
+  const yearlySavingsPercent =
+    annualBaseline > 0 && prices.yearly < annualBaseline
+      ? Math.round(((annualBaseline - prices.yearly) / annualBaseline) * 100)
+      : 0;
+
   const startSubscriptionCheckout = async (planType: SubscriptionPlanType) => {
+    if (checkoutPlan !== null) return;
     try {
       setCheckoutPlan(planType);
       setCheckoutError(null);
+      setRequiresLoginPrompt(false);
       const session = await createCheckoutSession({
         item_type: "SUBSCRIPTION",
         item_id: getSubscriptionCheckoutItemId(planType),
       });
       router.push(buildPaymentUrl(session.checkout_id));
     } catch (checkoutIssue) {
-      setCheckoutError(
-        extractCheckoutErrorMessage(
-          checkoutIssue,
-          "Failed to initialize subscription checkout. Please try again.",
-        ),
-      );
+      if (isAuthRequiredError(checkoutIssue)) {
+        setRequiresLoginPrompt(true);
+        setCheckoutError(null);
+      } else {
+        setCheckoutError(
+          extractCheckoutErrorMessage(
+            checkoutIssue,
+            "Failed to initialize subscription checkout. Please try again.",
+          ),
+        );
+      }
+    } finally {
+      setCheckoutPlan(null);
     }
   };
 
-  const faqItems: FaqItem[] = [
-    {
-      id: "item-1",
-      question: "Is my payment information secure?",
-      answer:
-        "We use industry-standard 256-bit encryption and process payments through PCI-DSS Level 1 certified payment processors like Stripe. Your raw credit card details are tokenized client-side and never touch or reside on our servers, ensuring bank-level security for every transaction.",
-    },
-    {
-      id: "item-2",
-      question: "Can I cancel my subscription at any time?",
-      answer:
-        "Yes, you can cancel or pause your subscription at any moment directly from your dashboard. There are no hidden fees or lock-in contracts. You will retain full access to your Pro features until the end of your current billing cycle.",
-    },
-    {
-      id: "item-3",
-      question: "What payment methods do you accept?",
-      answer:
-        "We accept all major credit and debit cards, including Visa, MasterCard, and American Express. For a faster checkout experience, we also support secure digital wallets like Apple Pay and Google Pay.",
-    },
-    {
-      id: "item-4",
-      question: "How is my personal health data protected?",
-      answer:
-        "Your privacy is our highest priority. All personal and nutritional data is strictly confidential, fully encrypted at rest and in transit, and never sold to third parties. We fully comply with global data protection regulations.",
-    },
-  ];
-
   return (
-    <div className="pt-32 pb-24 relative overflow-hidden font-body antialiased bg-background bg-main-app">
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[800px] bg-brand/5 rounded-full blur-[120px] pointer-events-none -z-10" />
+    <div className="bg-background pt-28 pb-24 text-foreground">
+      <div className="mx-auto max-w-6xl space-y-20 px-6">
+        {/* Hero */}
+        <section className="mx-auto max-w-3xl space-y-4 text-center">
+          <p className="text-xs font-semibold uppercase tracking-widest text-brand">
+            {BRAND_NAME} Pricing
+          </p>
+          <h1 className="font-display text-4xl font-bold tracking-tight text-foreground sm:text-5xl lg:text-6xl">
+            Simple, Transparent <span className="text-brand">Plans</span>
+          </h1>
+          <p className="mx-auto max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+            Start with a free {BRAND_NAME} account for manual tracking,
+            consultations, and marketplace plans — upgrade to {BRAND_NAME} Pro
+            whenever you want AI photo calorie estimation.
+          </p>
+        </section>
 
-      <motion.section
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6 }}
-        className="max-w-4xl mx-auto px-6 text-center mb-24 relative z-10"
-      >
-        <h1 className="font-[Syne] text-5xl md:text-7xl font-bold tracking-tight mb-8 text-foreground leading-tight">
-          Subscription{" "}
-          <span className="bg-gradient-to-r from-brand to-brand/80 bg-clip-text text-transparent">
-            Plans
-          </span>
-        </h1>
-        <p className="text-xl md:text-2xl text-muted-foreground font-light mb-8 max-w-2xl mx-auto leading-relaxed">
-          Choose how much intelligence and guidance you want in your nutrition
-          journey.
-        </p>
-        <p className="text-sm uppercase tracking-widest text-brand font-medium">
-          Start free, upgrade when you&apos;re ready - no pressure, no lock-in.
-        </p>
-      </motion.section>
-
-      <motion.section
-        initial={{ opacity: 0, y: 30 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, margin: "-50px" }}
-        transition={{ duration: 0.6 }}
-        className="max-w-4xl mx-auto px-6 text-center mb-32 relative z-10"
-      >
-        <h2 className="font-[Syne] text-4xl md:text-6xl font-bold tracking-tight mb-12 text-foreground leading-tight">
-          What we{" "}
-          <span className="bg-gradient-to-r from-brand to-brand/80 bg-clip-text text-transparent">
-            provide
-          </span>
-        </h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <motion.div
-            whileHover={{ y: -8 }}
-            className="bg-card p-7 rounded-3xl border border-border flex flex-col items-center text-center shadow-lg"
-          >
-            <div className="w-16 h-16 rounded-full bg-accent flex items-center justify-center text-brand mb-8 shadow-brand">
-              <Zap className="w-8 h-8" />
-            </div>
-            <h3 className="font-[Syne] text-xl font-bold mb-3 text-foreground">
-              AI Estimation
-            </h3>
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              Instantly estimate calories and macros from photos with our
-              advanced AI model.
-            </p>
-          </motion.div>
-
-          <motion.div
-            whileHover={{ y: -8 }}
-            className="bg-card p-7 rounded-3xl border border-border flex flex-col items-center text-center shadow-lg relative overflow-hidden md:scale-105 z-10"
-          >
-            <div className="absolute inset-0 bg-gradient-to-b from-brand/10 to-transparent pointer-events-none" />
-            <div className="w-16 h-16 rounded-full bg-accent flex items-center justify-center text-brand mb-8 shadow-brand relative z-10">
-              <Sparkles className="w-8 h-8" />
-            </div>
-            <h3 className="font-[Syne] text-xl font-bold mb-3 text-foreground relative z-10">
-              Smart Assistant
-            </h3>
-            <p className="text-sm text-muted-foreground leading-relaxed relative z-10">
-              Your personal AI nutritionist, available 24/7 for guidance and
-              meal planning.
-            </p>
-          </motion.div>
-
-          <motion.div
-            whileHover={{ y: -8 }}
-            className="bg-card p-7 rounded-3xl border border-border flex flex-col items-center text-center shadow-lg"
-          >
-            <div className="w-16 h-16 rounded-full bg-accent flex items-center justify-center text-brand mb-8 shadow-brand">
-              <Activity className="w-8 h-8" />
-            </div>
-            <h3 className="font-[Syne] text-xl font-bold mb-3 text-foreground">
-              Deep Analytics
-            </h3>
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              Uncover trends in your nutrition with detailed, easy-to-read
-              charts and reports.
-            </p>
-          </motion.div>
-        </div>
-      </motion.section>
-
-      <section className="max-w-7xl mx-auto px-6 mb-32">
-        <div className="grid lg:grid-cols-3 gap-6 items-stretch">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ opacity: { duration: 0.6, delay: 0.1 }, y: { duration: 0.6, delay: 0.1 } }}
-            whileHover={{ y: -8 }}
-            className="bg-muted rounded-[2rem] p-7 border border-border/60 hover:border-border transition-colors duration-300 shadow-xl flex flex-col justify-between"
-          >
-            <div>
-              <div className="mb-8">
-                <span className="px-4 py-1.5 rounded-full bg-accent text-accent-foreground text-xs font-bold uppercase tracking-wider mb-4 inline-block">
+        {/* Pricing Tiers */}
+        <section aria-label="Subscription tiers" className="space-y-6">
+          <div className="grid items-stretch gap-6 lg:grid-cols-3">
+            {/* Starter Free */}
+            <div className="flex flex-col justify-between rounded-2xl border border-border bg-card p-7 shadow-sm">
+              <div>
+                <span className="inline-block rounded-full bg-muted px-3 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Starter
                 </span>
-                <h3 className="font-[Syne] text-2xl font-bold text-foreground mb-1">
-                  Free Plan
-                </h3>
-                <p className="text-muted-foreground text-sm">
-                  For learning and getting started
+                <h2 className="mt-4 font-display text-2xl font-bold text-card-foreground">
+                  Free Account
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Everything you need to start tracking and exploring
                 </p>
-              </div>
 
-              <div className="mb-8 pb-6 border-b border-border">
-                <div className="text-3xl font-[Syne] font-bold text-foreground">
-                  Free
+                <div className="my-6 border-y border-border py-5">
+                  <div className="font-display text-4xl font-bold text-foreground">
+                    Free
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    No credit card required
+                  </p>
                 </div>
-                <div className="text-sm text-muted-foreground mt-1">Forever</div>
+
+                <ul className="mb-8 space-y-3 text-sm text-card-foreground">
+                  {[
+                    "Manual daily meal & macro tracking",
+                    "Book 1-on-1 consultations pay-as-you-go",
+                    "Purchase standalone marketplace plans",
+                    "Community & nutrition journal access",
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-2.5">
+                      <CheckCircle2
+                        className="mt-0.5 h-4 w-4 shrink-0 text-brand"
+                        aria-hidden="true"
+                      />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
-              <ul className="space-y-4 mb-8">
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground/80">Manual tracking</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground/80">Educational content</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground/80">Limited community</span>
-                </li>
-              </ul>
+              <Button asChild variant="outline" size="lg" className="w-full">
+                <Link href="/register">
+                  Start Free
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Link>
+              </Button>
             </div>
 
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className="w-full py-3 rounded-xl border border-border text-foreground font-medium hover:bg-accent transition-colors mt-auto"
+            {/* Yearly Pro */}
+            <div
+              className={`flex flex-col justify-between rounded-2xl border-2 bg-card p-7 shadow-sm ${
+                highlightedPlan === "monthly"
+                  ? "border-border"
+                  : "border-brand"
+              }`}
             >
-              Start Free
-            </motion.button>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ opacity: { duration: 0.6, delay: 0.2 }, y: { duration: 0.6, delay: 0.2 } }}
-            whileHover={{ y: -8 }}
-            className="bg-card rounded-[2rem] p-7 relative overflow-hidden shadow-brand lg:scale-105 z-20 border border-brand/30 flex flex-col justify-between"
-          >
-            <div className="absolute top-0 right-0 w-64 h-64 bg-brand/10 rounded-full blur-[60px] -translate-y-1/2 translate-x-1/2 pointer-events-none" />
-
-            <div className="relative z-10">
-              <div className="mb-8">
-                <span className="px-4 py-1.5 rounded-full bg-brand/20 text-brand text-xs font-bold uppercase tracking-wider mb-4 inline-block">
+              <div>
+                <span className="inline-block rounded-full bg-brand/15 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-brand">
                   Best Value
                 </span>
-                <h3 className="font-[Syne] text-2xl font-bold text-foreground mb-1">
+                <h2 className="mt-4 font-display text-2xl font-bold text-card-foreground">
                   Yearly Pro
-                </h3>
-                <p className="text-muted-foreground text-sm">
-                  Precision & intelligent support
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Full AI photo tracking for consistent year-round habits
                 </p>
+
+                <div className="my-6 border-y border-border py-5">
+                  <div className="font-display text-4xl font-bold tabular-nums text-foreground">
+                    {formatCurrency(prices.yearly)}
+                    <span className="ml-1 text-sm font-normal text-muted-foreground">
+                      / year
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs font-medium text-brand">
+                    {yearlySavingsPercent > 0
+                      ? `Billed annually — save ${yearlySavingsPercent}% vs monthly`
+                      : "Billed once per year"}
+                  </p>
+                </div>
+
+                <ul className="mb-8 space-y-3 text-sm text-card-foreground">
+                  <li className="flex items-start gap-2.5">
+                    <Zap className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                    <span>AI meal photo calorie & macro estimation</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                    <span>Editable AI scan review before logging</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <LineChart className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                    <span>Complete calorie & macro intake history</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                    <span>All Free Account features included</span>
+                  </li>
+                </ul>
               </div>
 
-              <div className="mb-8 pb-6 border-b border-border">
-                <div className="text-3xl font-[Syne] font-bold text-foreground">
-                  ${prices.yearly}
-                </div>
-                <div className="text-sm text-muted-foreground mt-1">
-                  Billed yearly (Save 15%)
-                </div>
-              </div>
-
-              <ul className="space-y-4 mb-8">
-                <li className="flex items-start gap-3">
-                  <Zap className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground">AI image calorie estimation</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <Sparkles className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground">AI nutrition assistant</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <LineChart className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground">Advanced insights</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <MessageSquare className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground">Full community access</span>
-                </li>
-              </ul>
+              <Button
+                type="button"
+                size="lg"
+                className="w-full"
+                onClick={() => void startSubscriptionCheckout("yearly")}
+                disabled={checkoutPlan !== null}
+                isLoading={checkoutPlan === "yearly"}
+              >
+                {checkoutPlan === "yearly"
+                  ? "Starting Checkout..."
+                  : "Get Yearly Pro"}
+              </Button>
             </div>
 
-            <motion.button
-              whileHover={{ scale: checkoutPlan ? 1 : 1.02 }}
-              whileTap={{ scale: checkoutPlan ? 1 : 0.98 }}
-              type="button"
-              onClick={() => void startSubscriptionCheckout("yearly")}
-              disabled={checkoutPlan !== null}
-              className="w-full py-4 rounded-xl bg-button-primary text-button-primary-foreground bg-btn-primary font-bold shadow-brand hover:shadow-brand/50 transition-all relative z-10 inline-flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed mt-auto"
+            {/* Monthly Pro */}
+            <div
+              className={`flex flex-col justify-between rounded-2xl border bg-card p-7 shadow-sm ${
+                highlightedPlan === "monthly"
+                  ? "border-2 border-brand"
+                  : "border-border"
+              }`}
             >
-              {checkoutPlan === "yearly" ? "Starting Checkout..." : "Get Yearly Pro"}
-            </motion.button>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ opacity: { duration: 0.6, delay: 0.3 }, y: { duration: 0.6, delay: 0.3 } }}
-            whileHover={{ y: -8 }}
-            className="bg-muted rounded-[2rem] p-7 border border-border/60 hover:border-border transition-colors duration-300 shadow-xl flex flex-col justify-between"
-          >
-            <div className="relative z-10">
-              <div className="mb-8">
-                <span className="px-4 py-1.5 rounded-full bg-accent text-accent-foreground text-xs font-bold uppercase tracking-wider mb-4 inline-block">
+              <div>
+                <span className="inline-block rounded-full bg-muted px-3 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Flexible
                 </span>
-                <h3 className="font-[Syne] text-2xl font-bold text-foreground mb-1">
+                <h2 className="mt-4 font-display text-2xl font-bold text-card-foreground">
                   Monthly Pro
-                </h3>
-                <p className="text-muted-foreground text-sm">
-                  Precision & intelligent support
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Month-to-month access to AI meal photo estimation
                 </p>
+
+                <div className="my-6 border-y border-border py-5">
+                  <div className="font-display text-4xl font-bold tabular-nums text-foreground">
+                    {formatCurrency(prices.monthly)}
+                    <span className="ml-1 text-sm font-normal text-muted-foreground">
+                      / month
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Billed monthly
+                  </p>
+                </div>
+
+                <ul className="mb-8 space-y-3 text-sm text-card-foreground">
+                  <li className="flex items-start gap-2.5">
+                    <Zap className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                    <span>AI meal photo calorie & macro estimation</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                    <span>Editable AI scan review before logging</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <LineChart className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                    <span>Complete calorie & macro intake history</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                    <span>All Free Account features included</span>
+                  </li>
+                </ul>
               </div>
 
-              <div className="mb-8 pb-6 border-b border-border">
-                <div className="text-3xl font-[Syne] font-bold text-foreground">
-                  ${prices.monthly}
-                </div>
-                <div className="text-sm text-muted-foreground mt-1">
-                  Monthly subscription
-                </div>
-              </div>
-
-              <ul className="space-y-4 mb-8">
-                <li className="flex items-start gap-3">
-                  <Zap className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground">AI image calorie estimation</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <Sparkles className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground">AI nutrition assistant</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <LineChart className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground">Advanced insights</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <MessageSquare className="text-brand w-5 h-5 shrink-0" />
-                  <span className="text-sm text-foreground">Full community access</span>
-                </li>
-              </ul>
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                className="w-full"
+                onClick={() => void startSubscriptionCheckout("monthly")}
+                disabled={checkoutPlan !== null}
+                isLoading={checkoutPlan === "monthly"}
+              >
+                {checkoutPlan === "monthly"
+                  ? "Starting Checkout..."
+                  : "Get Monthly Pro"}
+              </Button>
             </div>
+          </div>
 
-            <motion.button
-              whileHover={{ scale: checkoutPlan ? 1 : 1.02 }}
-              whileTap={{ scale: checkoutPlan ? 1 : 0.98 }}
-              type="button"
-              onClick={() => void startSubscriptionCheckout("monthly")}
-              disabled={checkoutPlan !== null}
-              className="w-full py-3 rounded-xl border border-brand/50 text-foreground font-medium hover:bg-brand/10 transition-colors inline-flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed mt-auto"
-            >
-              {checkoutPlan === "monthly" ? "Starting Checkout..." : "Get Monthly Pro"}
-            </motion.button>
-          </motion.div>
-        </div>
-        {checkoutError ? (
-          <p className="mt-6 text-center text-sm text-destructive">{checkoutError}</p>
-        ) : null}
-      </section>
+          {requiresLoginPrompt ? (
+            <div className="mx-auto flex max-w-xl flex-col items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand/5 p-4 sm:flex-row">
+              <p className="text-sm font-medium text-foreground">
+                Sign in to your client account to subscribe to {BRAND_NAME} Pro.
+              </p>
+              <Button asChild size="sm">
+                <Link href={buildLoginRedirectUrl("/subscription")}>
+                  Sign in / Register
+                </Link>
+              </Button>
+            </div>
+          ) : null}
 
-      <motion.section
-        initial={{ opacity: 0, y: 30 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, margin: "-50px" }}
-        transition={{ duration: 0.6 }}
-        className="max-w-4xl mx-auto px-6 mb-16 relative z-10"
-      >
-        <div className="bg-card rounded-[2rem] p-10 md:p-12 shadow-xl border border-border/50">
-          <h2 className="font-[Syne] text-3xl font-bold mb-8 text-center text-brand">
-            Frequently Asked Questions
+          {checkoutError ? (
+            <p role="alert" className="text-center text-sm text-destructive">
+              {checkoutError}
+            </p>
+          ) : null}
+        </section>
+
+        {/* What Pro Unlocks */}
+        <section className="space-y-8">
+          <div className="mx-auto max-w-2xl text-center space-y-2">
+            <h2 className="font-display text-3xl font-bold tracking-tight text-foreground">
+              What {BRAND_NAME} Pro Unlocks
+            </h2>
+            <p className="text-sm text-muted-foreground sm:text-base">
+              Built to remove friction from day-to-day nutrition awareness.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+            {FEATURE_CARDS.map((card) => {
+              const Icon = card.icon;
+              return (
+                <div
+                  key={card.title}
+                  className="flex flex-col items-center rounded-xl border border-border bg-card p-6 text-center space-y-3"
+                >
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent text-brand">
+                    <Icon className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-card-foreground">
+                    {card.title}
+                  </h3>
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {card.desc}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Billing FAQ */}
+        <section className="mx-auto max-w-3xl rounded-2xl border border-border bg-card p-6 sm:p-10 space-y-6">
+          <h2 className="text-center font-display text-2xl font-bold text-card-foreground sm:text-3xl">
+            Billing & Plan Questions
           </h2>
-          <Accordion type="single" collapsible className="w-full space-y-4">
-            {faqItems.map((item) => (
+          <Accordion type="single" collapsible className="w-full space-y-3">
+            {FAQ_ITEMS.map((item) => (
               <AccordionItem
                 key={item.id}
                 value={item.id}
-                className="bg-accent rounded-xl overflow-hidden border-none px-6 transition-colors hover:bg-accent/80"
+                className="rounded-xl border border-border bg-background px-5"
               >
-                <AccordionTrigger className="hover:no-underline py-6">
-                  <span className="font-bold text-foreground text-left text-[15px]">
+                <AccordionTrigger className="py-4 text-left hover:no-underline">
+                  <span className="text-sm font-semibold text-foreground sm:text-base">
                     {item.question}
                   </span>
                 </AccordionTrigger>
-                <AccordionContent className="pb-6">
-                  <p className="text-muted-foreground text-sm leading-relaxed">
+                <AccordionContent className="pb-4">
+                  <p className="text-sm leading-relaxed text-muted-foreground">
                     {item.answer}
                   </p>
                 </AccordionContent>
               </AccordionItem>
             ))}
           </Accordion>
-        </div>
-      </motion.section>
+        </section>
+      </div>
     </div>
   );
 }
