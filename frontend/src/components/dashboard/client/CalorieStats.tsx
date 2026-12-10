@@ -14,37 +14,37 @@ export default function CalorieStats({ intakeCalories, targetCalories }: Calorie
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-      <div className="rounded-[28px] border border-border bg-card p-5.5">
+      <div className="rounded-2xl border border-border bg-card p-5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
             Calories Today
           </span>
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-accent text-primary">
-            <Flame className="h-5 w-5" />
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand">
+            <Flame className="h-5 w-5" aria-hidden="true" />
           </span>
         </div>
-        <div className="mt-3.5 mb-2 text-[28px] font-bold leading-[1.1] tracking-tight text-foreground xl:text-[32px]">
+        <div className="mt-3 mb-1.5 text-2xl font-bold leading-tight tracking-tight tabular-nums text-foreground sm:text-3xl">
           {Math.round(intakeCalories)} kcal
         </div>
-        <div className="text-sm text-muted-foreground">{Math.round(progressPercent)}%</div>
-        <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-progress-track">
+        <div className="text-sm text-muted-foreground">{Math.round(progressPercent)}% of target</div>
+        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
           <div
-            className="h-full rounded-full bg-primary transition-all"
+            className="h-full rounded-full bg-brand transition-all"
             style={{ width: `${progressPercent}%` }}
           />
         </div>
       </div>
 
-      <div className="rounded-[28px] border border-border bg-card p-5.5">
+      <div className="rounded-2xl border border-border bg-card p-5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
             Remaining
           </span>
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-accent text-protein">
-            <Target className="h-5 w-5" />
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent text-foreground">
+            <Target className="h-5 w-5" aria-hidden="true" />
           </span>
         </div>
-        <div className="mt-3.5 mb-2 text-[28px] font-bold leading-[1.1] tracking-tight text-foreground xl:text-[32px]">
+        <div className="mt-3 mb-1.5 text-2xl font-bold leading-tight tracking-tight tabular-nums text-foreground sm:text-3xl">
           {Math.round(remainingCalories)} kcal
         </div>
         <div className="text-sm text-muted-foreground">

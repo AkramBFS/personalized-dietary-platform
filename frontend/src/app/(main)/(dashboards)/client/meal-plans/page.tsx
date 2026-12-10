@@ -1,26 +1,34 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import api from "@/lib/api";
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowRight,
+  ClipboardList,
+  Loader2,
+  MessageSquare,
+} from "lucide-react";
+import api, { resolveApiUrl } from "@/lib/api";
 import {
   Card,
-  CardHeader,
-  CardTitle,
   CardContent,
   CardDescription,
   CardFooter,
+  CardHeader,
+  CardTitle,
 } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
-import { Badge } from "@/components/ui/badge";
-import { Loader2, ArrowRight, ClipboardList, Calendar, MessageSquare } from "lucide-react";
-import Link from "next/link";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import ReviewModal from "@/components/ReviewModal";
 
 interface UserPlan {
   id: number;
   plan_id: number;
   plan_title: string;
-  plan_cover: string;
+  plan_cover?: string | null;
   plan_duration: number;
   current_day_index: number;
   progress_percent: number;
@@ -31,162 +39,177 @@ interface UserPlan {
 export default function MealPlansPage() {
   const [plans, setPlans] = useState<UserPlan[]>([]);
   const [loading, setLoading] = useState(true);
-  const [reviewTarget, setReviewTarget] = useState<{ id: number; title: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<{
+    id: number;
+    title: string;
+  } | null>(null);
 
-  useEffect(() => {
-    const fetchPlans = async () => {
-      try {
-        const response = await api.get("/client/user-plans/");
-        // 2. Correctly grab the array from the 'data' property
-        const raw = response.data.data || [];
-        setPlans(raw);
-      } catch (error) {
-        console.error("Failed to fetch plans", error);
-        setPlans([]); // Handle error gracefully
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchPlans();
+  const fetchPlans = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await api.get("/client/user-plans/");
+      const raw = response.data?.data ?? response.data ?? [];
+      setPlans(Array.isArray(raw) ? raw : []);
+    } catch (err) {
+      console.error("Failed to fetch plans", err);
+      setError("We couldn't load your meal plans. Please try again.");
+      setPlans([]);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    void fetchPlans();
+  }, [fetchPlans]);
+
   return (
-    <div className="max-w-7xl mx-auto space-y-10 pb-20">
-      {/* Header Section with a more professional layout */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b pb-6">
-        <div>
-          <h1 className="text-4xl font-extrabold tracking-tight text-foreground">
-            My Meal Plans
-          </h1>
-          <p className="text-lg text-muted-foreground mt-2">
-            Manage your nutrition journey and track your daily progress.
-          </p>
-        </div>
-      </div>
+    <div className="space-y-8 pb-12">
+      <PageHeader
+        title="My Meal Plans"
+        description="Follow your active nutrition schedules and track day-by-day completion."
+        action={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/marketplace">Browse Marketplace</Link>
+          </Button>
+        }
+      />
 
       {loading ? (
-        <div className="flex flex-col items-center justify-center p-24 space-y-4">
-          <Loader2 className="w-10 h-10 animate-spin text-primary" />
-          <p className="text-muted-foreground animate-pulse">
-            Loading your nutrition data...
-          </p>
+        <div className="flex flex-col items-center justify-center gap-3 py-20 text-muted-foreground">
+          <Loader2 className="h-8 w-8 animate-spin text-brand" />
+          <p className="text-sm">Loading your meal plans...</p>
         </div>
+      ) : error ? (
+        <ErrorState
+          title="Could not load meal plans"
+          message={error}
+          onRetry={() => void fetchPlans()}
+        />
       ) : plans.length === 0 ? (
-        <Card className="border-dashed bg-muted/30">
-          <CardContent className="p-16 text-center">
-            <div className="bg-background w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6 shadow-sm border">
-              <ClipboardList className="w-10 h-10 text-muted-foreground/40" />
-            </div>
-            <h3 className="text-xl font-semibold">No active plans</h3>
-            <p className="text-muted-foreground max-w-sm mx-auto mt-2">
-              You haven't subscribed to any meal plans yet. Start your journey
-              with a professional consultation.
-            </p>
-            <Button className="mt-8 px-8" asChild>
-              <Link href="/consultations">Book a Consultation</Link>
-            </Button>
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={<ClipboardList className="h-6 w-6" aria-hidden="true" />}
+          title="No meal plans yet"
+          description="Explore ready-to-follow protocols in the Plan Marketplace or book a consultation for a custom dietary plan."
+          actionLabel="Browse Marketplace"
+          actionHref="/marketplace"
+        />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {plans.map((userPlan) => (
-            <Card
-              key={userPlan.id}
-              className="group overflow-hidden flex flex-col border-muted-foreground/10 hover:border-primary/50 hover:shadow-xl hover:shadow-primary/5 transition-all duration-300"
-            >
-              {/* Card Visual Header */}
-              <div className="h-40 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent flex items-center justify-center relative overflow-hidden">
-                {/* Decorative background element */}
-                <div className="absolute -right-4 -bottom-4 opacity-10 group-hover:scale-110 transition-transform duration-500">
-                  <ClipboardList className="w-32 h-32" />
-                </div>
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {plans.map((userPlan) => {
+            const coverUrl = resolveApiUrl(userPlan.plan_cover);
+            const isCompleted = userPlan.status === "completed";
+            const pct = isCompleted
+              ? 100
+              : Math.min(100, Math.max(0, Math.round(userPlan.progress_percent)));
 
-                <Badge
-                  className="absolute top-4 right-4 capitalize backdrop-blur-md bg-card/80 text-primary border-primary/30"
-                  variant="outline"
-                >
-                  <div className="w-1.5 h-1.5 rounded-full bg-primary mr-2 animate-pulse" />
-                  {userPlan.status}
-                </Badge>
-
-                <div className="bg-background/80 backdrop-blur-sm p-3 rounded-2xl shadow-sm border border-border/20">
-                  <ClipboardList className="w-8 h-8 text-primary" />
-                </div>
-              </div>
-
-              <CardHeader>
-                <CardTitle>{userPlan.plan_title}</CardTitle>{" "}
-                {/* Changed from userPlan.plan.title */}
-                <CardDescription>
-                  Day {userPlan.current_day_index + 1} of{" "}
-                  {userPlan.plan_duration}
-                </CardDescription>
-              </CardHeader>
-
-              <CardContent className="flex-1 space-y-6">
-                {/* Progress Section */}
-                <div className="space-y-3">
-                  <div className="flex justify-between items-end">
-                    <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                      Completion
-                    </span>
-                    <span className="text-sm font-bold">
-                      {userPlan.status === 'completed' ? 100 : Math.round(userPlan.progress_percent)}%
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full bg-muted rounded-full overflow-hidden border border-inner">
-                    <div
-                      className="h-full bg-gradient-to-r from-primary to-primary/70 rounded-full transition-all duration-700 ease-out"
-                      style={{ width: `${userPlan.status === 'completed' ? 100 : userPlan.progress_percent}%` }}
+            return (
+              <Card
+                key={userPlan.id}
+                className="flex flex-col overflow-hidden transition-colors hover:border-brand/50"
+              >
+                <div className="relative h-40 overflow-hidden bg-muted">
+                  {coverUrl ? (
+                    <img
+                      src={coverUrl}
+                      alt={userPlan.plan_title}
+                      className="h-full w-full object-cover"
                     />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-accent/50">
+                      <ClipboardList
+                        className="h-10 w-10 text-brand/70"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  )}
+                  <div className="absolute right-3 top-3">
+                    <StatusBadge status={userPlan.status} />
                   </div>
                 </div>
 
-                {/* Quick Stats Grid */}
-                <div className="grid grid-cols-2 gap-4 py-4 border-y border-dashed">
-                  <div className="space-y-1">
-                    <p className="text-[10px] uppercase font-semibold text-muted-foreground">
-                      Status
-                    </p>
-                    <p className="text-sm font-medium italic capitalize">{userPlan.status} Plan</p>
-                  </div>
-                  <div className="space-y-1 border-l pl-4">
-                    <p className="text-[10px] uppercase font-semibold text-muted-foreground">
-                      Updated
-                    </p>
-                    <p className="text-sm font-medium text-foreground">Today</p>
-                  </div>
-                </div>
-              </CardContent>
+                <CardHeader className="pb-3">
+                  <CardTitle className="line-clamp-2 text-lg text-card-foreground">
+                    {userPlan.plan_title}
+                  </CardTitle>
+                  <CardDescription>
+                    Day {Math.min(userPlan.current_day_index + 1, userPlan.plan_duration)} of{" "}
+                    {userPlan.plan_duration}
+                  </CardDescription>
+                </CardHeader>
 
-              <CardFooter className="bg-muted/30 p-4 gap-2">
-                <Button
-                  asChild
-                  className="flex-1 shadow-lg shadow-primary/20 group/btn"
-                >
-                  <Link href={`/client/meal-plans/${userPlan.id}`}>
-                    Daily Schedule
-                    <ArrowRight className="w-4 h-4 ml-2 group-hover/btn:translate-x-1 transition-transform" />
-                  </Link>
-                </Button>
-                {userPlan.status === "completed" && (
-                  <Button
-                    variant="outline"
-                    className="flex-1 border-primary text-primary hover:bg-primary/5 flex items-center justify-center gap-2"
-                    onClick={() => setReviewTarget({ id: userPlan.plan_id, title: userPlan.plan_title })}
-                  >
-                    <MessageSquare className="w-4 h-4" />
-                    Review Plan
+                <CardContent className="flex-1 space-y-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold uppercase tracking-wider text-muted-foreground">
+                        Completion
+                      </span>
+                      <span className="font-bold tabular-nums text-foreground">
+                        {pct}%
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-progress-track">
+                      <div
+                        className="h-full rounded-full bg-brand transition-all duration-500"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 border-t border-border pt-3 text-xs">
+                    <div>
+                      <p className="font-semibold uppercase tracking-wider text-muted-foreground">
+                        Duration
+                      </p>
+                      <p className="mt-0.5 font-medium text-foreground">
+                        {userPlan.plan_duration} Days
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-semibold uppercase tracking-wider text-muted-foreground">
+                        Consults Used
+                      </p>
+                      <p className="mt-0.5 font-medium text-foreground">
+                        {userPlan.free_consultations_used ?? 0}
+                      </p>
+                    </div>
+                  </div>
+                </CardContent>
+
+                <CardFooter className="flex flex-wrap gap-2 border-t border-border bg-muted/20 p-4">
+                  <Button asChild className="flex-1">
+                    <Link href={`/client/meal-plans/${userPlan.id}`}>
+                      Daily Schedule
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
                   </Button>
-                )}
-              </CardFooter>
-            </Card>
-          ))}
+                  {isCompleted ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="flex-1"
+                      onClick={() =>
+                        setReviewTarget({
+                          id: userPlan.plan_id,
+                          title: userPlan.plan_title,
+                        })
+                      }
+                    >
+                      <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                      Review Plan
+                    </Button>
+                  ) : null}
+                </CardFooter>
+              </Card>
+            );
+          })}
         </div>
       )}
 
       <ReviewModal
-        isOpen={!!reviewTarget}
+        isOpen={Boolean(reviewTarget)}
         onClose={() => setReviewTarget(null)}
         type="meal-plan"
         id={reviewTarget?.id || 0}

@@ -1,17 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
+  CreditCard,
   Crown,
   Loader2,
   Shield,
   Sparkles,
   XCircle,
   Zap,
-  CreditCard,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import {
   Card,
@@ -20,6 +21,17 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/Card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { ErrorState } from "@/components/ui/ErrorState";
 import {
   ClientSubscriptionStatus,
   getClientSubscriptionStatus,
@@ -30,28 +42,21 @@ import {
 } from "@/lib/api";
 import {
   buildPaymentUrl,
+  fetchSubscriptionPricing,
   getSubscriptionAmount,
   getSubscriptionCheckoutItemId,
 } from "@/lib/payment";
-import { toast } from "sonner";
+import { formatCurrency, formatDate } from "@/lib/formatters";
+import { BRAND_NAME } from "@/lib/brand";
 
-const PREMIUM_FEATURES = [
-  "Manual Calorie Tracking",
-  "Basic Meal Plans",
-  "Community Access",
-  "AI Vision Tracker",
-  "Priority Consultations",
-  "Advanced Analytics",
+const FEATURES_LIST = [
+  { label: "Manual Calorie & Macro Tracking", proOnly: false },
+  { label: "Marketplace Plans & 1-on-1 Consultations", proOnly: false },
+  { label: "Community & Nutrition Journal", proOnly: false },
+  { label: "AI Meal Photo Estimation", proOnly: true },
+  { label: "Editable AI Scan Review", proOnly: true },
+  { label: "Full Historical Intake Tracking", proOnly: true },
 ];
-
-function formatDate(date?: string): string {
-  if (!date) return "Not set";
-  return new Date(date).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
 
 function getIsSubscriptionActive(
   status: ClientSubscriptionStatus | null,
@@ -72,7 +77,6 @@ function getIsSubscriptionActive(
       status?.is_premium && subscription.status === "active" && !hasExpired,
     );
   }
-
   return Boolean(status?.is_premium && subscription.status === "active");
 }
 
@@ -81,51 +85,60 @@ export default function SubscriptionPage() {
   const [subscriptionStatus, setSubscriptionStatus] =
     useState<ClientSubscriptionStatus | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<"monthly" | "yearly">(
-    "monthly",
+    "yearly",
   );
   const [isProcessing, setIsProcessing] = useState(false);
+  const [prices, setPrices] = useState({
+    monthly: getSubscriptionAmount("monthly"),
+    yearly: getSubscriptionAmount("yearly"),
+  });
 
-  const prices = useMemo(
-    () => ({
-      monthly: getSubscriptionAmount("monthly"),
-      yearly: getSubscriptionAmount("yearly"),
-    }),
-    [],
-  );
+  const loadSubscription = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [status, fetchedPricing] = await Promise.all([
+        getClientSubscriptionStatus(),
+        fetchSubscriptionPricing().catch(() => null),
+      ]);
+      setSubscriptionStatus(status);
+      if (fetchedPricing) {
+        setPrices({
+          monthly: fetchedPricing.monthly,
+          yearly: fetchedPricing.yearly,
+        });
+      }
+    } catch (err) {
+      console.error("Failed to load subscription", err);
+      setLoadError("Could not load your subscription status. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
-
-    const loadSubscription = async () => {
-      try {
-        const status = await getClientSubscriptionStatus();
-        if (isMounted) setSubscriptionStatus(status);
-      } catch (loadError) {
-        console.error("Failed to load subscription", loadError);
-        if (isMounted) setError("Could not load your subscription status.");
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-
     void loadSubscription();
+  }, [loadSubscription]);
 
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  const annualBaseline = prices.monthly * 12;
+  const savingsPct =
+    annualBaseline > 0 && prices.yearly < annualBaseline
+      ? Math.round(((annualBaseline - prices.yearly) / annualBaseline) * 100)
+      : 0;
 
   const handlePurchaseClick = (plan: "monthly" | "yearly") => {
     setSelectedPlan(plan);
+    setModalError(null);
     setShowPaymentModal(true);
   };
 
   const confirmPurchase = async () => {
     setIsProcessing(true);
-    setError(null);
+    setModalError(null);
     try {
       const session = await createCheckoutSession({
         item_type: "SUBSCRIPTION",
@@ -136,9 +149,9 @@ export default function SubscriptionPage() {
     } catch (err) {
       const message = extractCheckoutErrorMessage(
         err,
-        "Failed to create checkout session. Please try again.",
+        "Failed to initialize checkout. Please try again.",
       );
-      setError(message);
+      setModalError(message);
       toast.error(message);
     } finally {
       setIsProcessing(false);
@@ -155,47 +168,54 @@ export default function SubscriptionPage() {
       ? subscription.status
       : "expired"
     : "free";
+
   const planName = useMemo(() => {
     if (!isSubscriptionActive) return "Free";
     return subscription?.plan_type
-      ? `${subscription.plan_type[0].toUpperCase()}${subscription.plan_type.slice(1)}`
-      : "Premium";
+      ? `${subscription.plan_type[0].toUpperCase()}${subscription.plan_type.slice(1)} Pro`
+      : `${BRAND_NAME} Pro`;
   }, [isSubscriptionActive, subscription?.plan_type]);
 
   if (loading) {
     return (
-      <div className="flex justify-center p-12">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      <div className="flex justify-center py-16">
+        <Loader2 className="h-7 w-7 animate-spin text-brand" />
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-xl py-10">
+        <ErrorState
+          title="Subscription details unavailable"
+          message={loadError}
+          onRetry={() => void loadSubscription()}
+        />
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight text-foreground">
-          My Subscription
-        </h1>
-        <p className="text-muted-foreground">
-          View your current plan and premium feature access.
-        </p>
-      </div>
-
-      {error && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          {error}
-        </div>
-      )}
+    <div className="space-y-8 pb-12">
+      <PageHeader
+        title="My Subscription"
+        description={`View your current ${BRAND_NAME} plan status and Pro feature access.`}
+      />
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-        <Card className="shadow-sm md:col-span-2">
+        <Card className="shadow-xs md:col-span-2">
           <CardHeader className="border-b border-border pb-4">
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`rounded-xl p-3 ${isSubscriptionActive ? "bg-amber-500/15 text-amber-500" : "bg-secondary text-muted-foreground"}`}
+                  className={`flex h-11 w-11 items-center justify-center rounded-xl ${
+                    isSubscriptionActive
+                      ? "bg-amber-500/15 text-amber-500"
+                      : "bg-muted text-muted-foreground"
+                  }`}
                 >
-                  <Crown className="h-6 w-6" />
+                  <Crown className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div>
                   <CardTitle className="text-card-foreground">
@@ -203,242 +223,234 @@ export default function SubscriptionPage() {
                   </CardTitle>
                   <CardDescription>
                     {isSubscriptionActive
-                      ? "Premium features unlocked"
-                      : "Basic features only"}
+                      ? `${BRAND_NAME} Pro features unlocked`
+                      : "Core free account features"}
                   </CardDescription>
                 </div>
               </div>
-              <span
-                className={`rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-wider ${
-                  isSubscriptionActive
-                    ? "bg-accent text-primary"
-                    : "bg-secondary text-muted-foreground"
-                }`}
-              >
-                {subscriptionBadge}
-              </span>
+              <StatusBadge status={subscriptionBadge} />
             </div>
           </CardHeader>
-          <CardContent className="pt-6">
-            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wider text-foreground">
-              Your Features
-            </h3>
-            <ul className="space-y-3">
-              {PREMIUM_FEATURES.map((feature) => {
-                const included =
-                  isSubscriptionActive ||
-                  ![
-                    "AI Vision Tracker",
-                    "Priority Consultations",
-                    "Advanced Analytics",
-                  ].includes(feature);
-                return (
-                  <li key={feature} className="flex items-center gap-3">
-                    {included ? (
-                      <CheckCircle2 className="h-5 w-5 shrink-0 text-primary" />
-                    ) : (
-                      <XCircle className="h-5 w-5 shrink-0 text-muted-foreground/50" />
-                    )}
-                    <span
-                      className={`text-sm ${included ? "font-medium text-foreground" : "text-muted-foreground"}`}
-                    >
-                      {feature}
-                    </span>
-                    {!included && (
-                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:bg-amber-950/30 dark:text-amber-400">
-                        Premium
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
 
-            {isSubscriptionActive && (
-              <div className="mt-6 space-y-2 border-t border-border pt-4 text-sm text-muted-foreground">
-                <p>
-                  Started:{" "}
-                  <span className="font-semibold text-foreground">
-                    {formatDate(subscription?.start_date)}
-                  </span>
-                </p>
-                <p>
-                  Ends:{" "}
-                  <span className="font-semibold text-foreground">
-                    {formatDate(subscription?.end_date)}
-                  </span>
-                </p>
+          <CardContent className="pt-5 space-y-5">
+            <div>
+              <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Included Features
+              </h2>
+              <ul className="space-y-2.5">
+                {FEATURES_LIST.map((feature) => {
+                  const included = !feature.proOnly || isSubscriptionActive;
+                  return (
+                    <li key={feature.label} className="flex items-center gap-3">
+                      {included ? (
+                        <CheckCircle2
+                          className="h-4 w-4 shrink-0 text-brand"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <XCircle
+                          className="h-4 w-4 shrink-0 text-muted-foreground/50"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span
+                        className={`text-sm ${
+                          included
+                            ? "font-medium text-foreground"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        {feature.label}
+                      </span>
+                      {!included ? (
+                        <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                          Pro
+                        </span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+
+            {isSubscriptionActive ? (
+              <div className="grid grid-cols-2 gap-4 border-t border-border pt-4 text-sm">
+                <div>
+                  <p className="text-xs text-muted-foreground">Started</p>
+                  <p className="font-semibold text-foreground">
+                    {subscription?.start_date
+                      ? formatDate(subscription.start_date)
+                      : "Not set"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Active Until</p>
+                  <p className="font-semibold text-foreground">
+                    {subscription?.end_date
+                      ? formatDate(subscription.end_date)
+                      : "Not set"}
+                  </p>
+                </div>
               </div>
-            )}
+            ) : null}
           </CardContent>
         </Card>
 
-        <div className="space-y-4">
-          <Card className="shadow-sm">
-            <CardContent className="space-y-4 p-6">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-foreground">
-                Premium Perks
-              </h3>
-              <div className="space-y-3">
-                <div className="flex items-start gap-3">
-                  <Zap className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-                  <p className="text-sm text-muted-foreground">
-                    AI-powered meal analysis from photos
-                  </p>
-                </div>
-                <div className="flex items-start gap-3">
-                  <Shield className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-                  <p className="text-sm text-muted-foreground">
-                    Premium feature access from your client dashboard
-                  </p>
-                </div>
-                <div className="flex items-start gap-3">
-                  <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-                  <p className="text-sm text-muted-foreground">
-                    Daily macro and calorie progress visibility
-                  </p>
-                </div>
+        <Card className="h-fit shadow-xs">
+          <CardContent className="space-y-4 p-6">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              {BRAND_NAME} Pro Highlights
+            </h2>
+            <div className="space-y-3 text-sm text-muted-foreground">
+              <div className="flex items-start gap-2.5">
+                <Zap className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                <p>Photo-based AI meal recognition and macro estimation</p>
               </div>
-            </CardContent>
-          </Card>
-        </div>
+              <div className="flex items-start gap-2.5">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                <p>Editable ingredient weights before logging to your day</p>
+              </div>
+              <div className="flex items-start gap-2.5">
+                <Shield className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+                <p>Transparent billing receipts stored in Client Invoices</p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
-      {!isSubscriptionActive && (
-        <div className="pt-8 space-y-6">
-          <div className="text-center">
-            <h2 className="text-2xl font-bold">Upgrade Your Experience</h2>
-            <p className="text-muted-foreground mt-2">
-              Choose a plan that fits your nutritional goals.
+      {!isSubscriptionActive ? (
+        <section className="space-y-5 pt-2">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-foreground">
+              Upgrade to {BRAND_NAME} Pro
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Choose monthly flexibility or annual savings.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <Card className="border-2 border-border hover:border-primary/50 transition-all group overflow-hidden relative">
-              <CardHeader className="bg-muted/30 pb-8">
-                <CardTitle className="text-xl">Monthly Access</CardTitle>
-                <CardDescription>
-                  Flexible month-to-month tracking
-                </CardDescription>
-                <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-4xl font-black">
-                    ${prices.monthly.toFixed(2)}
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <Card className="flex flex-col justify-between">
+              <CardHeader>
+                <CardTitle className="text-lg">Monthly Pro</CardTitle>
+                <CardDescription>Flexible month-to-month access</CardDescription>
+                <div className="pt-3 flex items-baseline gap-1">
+                  <span className="font-display text-3xl font-bold tabular-nums text-foreground">
+                    {formatCurrency(prices.monthly)}
                   </span>
-                  <span className="text-muted-foreground">/mo</span>
+                  <span className="text-sm text-muted-foreground">/ month</span>
                 </div>
               </CardHeader>
-              <CardContent className="pt-8">
+              <CardContent>
                 <Button
-                  className="w-full py-6 rounded-xl font-bold shadow-lg"
+                  type="button"
+                  variant="outline"
+                  className="w-full"
                   onClick={() => handlePurchaseClick("monthly")}
                 >
-                  Get Started Monthly
+                  Choose Monthly Pro
                 </Button>
               </CardContent>
             </Card>
 
-            <Card className="border-2 border-primary bg-primary/5 shadow-xl shadow-primary/10 relative overflow-hidden">
-              <div className="absolute top-0 right-0 bg-primary text-primary-foreground px-4 py-1 text-[10px] font-bold uppercase tracking-widest rounded-bl-lg">
+            <Card className="relative flex flex-col justify-between border-2 border-brand">
+              <span className="absolute right-4 top-4 rounded-full bg-brand/15 px-2.5 py-0.5 text-[11px] font-semibold text-brand">
                 Best Value
-              </div>
-              <CardHeader className="pb-8">
-                <CardTitle className="text-xl">Yearly Commitment</CardTitle>
-                <CardDescription>Save 20% with annual billing</CardDescription>
-                <div className="mt-4 flex items-baseline gap-1">
-                  <span className="text-4xl font-black">
-                    ${prices.yearly.toFixed(2)}
+              </span>
+              <CardHeader>
+                <CardTitle className="text-lg">Yearly Pro</CardTitle>
+                <CardDescription>
+                  {savingsPct > 0
+                    ? `Save ${savingsPct}% compared to monthly billing`
+                    : "Annual billing"}
+                </CardDescription>
+                <div className="pt-3 flex items-baseline gap-1">
+                  <span className="font-display text-3xl font-bold tabular-nums text-foreground">
+                    {formatCurrency(prices.yearly)}
                   </span>
-                  <span className="text-muted-foreground">/yr</span>
+                  <span className="text-sm text-muted-foreground">/ year</span>
                 </div>
               </CardHeader>
-              <CardContent className="pt-8">
+              <CardContent>
                 <Button
-                  className="w-full py-6 rounded-xl font-bold shadow-lg bg-primary hover:bg-primary/90"
+                  type="button"
+                  className="w-full"
                   onClick={() => handlePurchaseClick("yearly")}
                 >
-                  Upgrade to Yearly
+                  Upgrade to Yearly Pro
                 </Button>
               </CardContent>
             </Card>
           </div>
-        </div>
-      )}
+        </section>
+      ) : null}
 
-      {/* Payment Modal */}
-      {showPaymentModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in duration-300">
-          <div className="bg-card rounded-2xl shadow-2xl max-w-md w-full mx-4 overflow-hidden border border-border/50 animate-in zoom-in-95 duration-300">
-            <div className="p-8 space-y-6">
-              <div className="flex justify-between items-start">
-                <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-                  <CreditCard className="w-6 h-6 text-primary" />
-                </div>
-                {!isProcessing && (
-                  <button
-                    onClick={() => setShowPaymentModal(false)}
-                    className="text-muted-foreground hover:text-foreground"
-                  >
-                    <XCircle className="w-6 h-6" />
-                  </button>
-                )}
+      {/* Radix Checkout Confirmation Dialog */}
+      <Dialog
+        open={showPaymentModal}
+        onOpenChange={(open) => {
+          if (!open && !isProcessing) setShowPaymentModal(false);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-brand">
+                <CreditCard className="h-5 w-5" aria-hidden="true" />
               </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xl font-bold">Secure Payment</h3>
-                <p className="text-sm text-muted-foreground">
-                  Confirm your upgrade to the{" "}
-                  <span className="font-bold text-foreground capitalize">
-                    {selectedPlan}
-                  </span>{" "}
-                  plan.
-                </p>
-              </div>
-
-              <div className="bg-muted/50 p-4 rounded-xl space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Selected Plan</span>
-                  <span className="font-bold capitalize">{selectedPlan}</span>
-                </div>
-                <div className="flex justify-between text-lg pt-2 border-t border-border">
-                  <span className="font-medium text-foreground">Total Due</span>
-                  <span className="font-black text-primary">
-                    ${prices[selectedPlan].toFixed(2)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-[10px] text-muted-foreground justify-center uppercase tracking-widest mb-2">
-                  <Shield className="w-3 h-3" /> Encrypted Transaction
-                </div>
-                <Button
-                  className="w-full py-7 rounded-xl text-lg font-bold shadow-xl"
-                  disabled={isProcessing}
-                  onClick={confirmPurchase}
-                >
-                  {isProcessing ? (
-                    <>
-                      <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                      Processing Payment...
-                    </>
-                  ) : (
-                    "Confirm & Pay Now"
-                  )}
-                </Button>
-                {!isProcessing && (
-                  <Button
-                    variant="ghost"
-                    className="w-full"
-                    onClick={() => setShowPaymentModal(false)}
-                  >
-                    Cancel
-                  </Button>
-                )}
+              <div>
+                <DialogTitle>Confirm Upgrade</DialogTitle>
+                <DialogDescription>
+                  Proceed to secure Stripe checkout for {BRAND_NAME} Pro.
+                </DialogDescription>
               </div>
             </div>
+          </DialogHeader>
+
+          <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-2.5 text-sm">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Selected Plan</span>
+              <span className="font-semibold capitalize text-foreground">
+                {selectedPlan} Pro
+              </span>
+            </div>
+            <div className="flex justify-between border-t border-border pt-2.5 text-base">
+              <span className="font-semibold text-foreground">Total Due</span>
+              <span className="font-bold tabular-nums text-brand">
+                {formatCurrency(prices[selectedPlan])}
+              </span>
+            </div>
           </div>
-        </div>
-      )}
+
+          {modalError ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+            >
+              {modalError}
+            </div>
+          ) : null}
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isProcessing}
+              onClick={() => setShowPaymentModal(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void confirmPurchase()}
+              isLoading={isProcessing}
+            >
+              Continue to Checkout
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

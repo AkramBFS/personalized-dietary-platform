@@ -1,25 +1,44 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  Activity,
+  ArrowLeft,
+  Loader2,
+  Save,
+  Target,
+  User,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
   Card,
-  CardHeader,
-  CardTitle,
   CardContent,
   CardDescription,
+  CardHeader,
+  CardTitle,
 } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { ArrowLeft, Loader2, User, Save, Activity, Camera } from "lucide-react";
-import { toast } from "sonner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { FileUploadDropzone } from "@/components/ui/FileUploadDropzone";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { getCookie, getSessionUser } from "@/lib/auth";
 import {
   ClientProfile,
   getClientProfile,
-  patchClientProgressTargets,
   patchClientProfile,
+  patchClientProgressTargets,
 } from "@/lib/client";
 import {
   bootstrapLookups,
@@ -30,7 +49,7 @@ import {
   LookupItem,
 } from "@/lib/lookups";
 import { resolveApiUrl } from "@/lib/api";
-import GenericDropdown from "@/components/ui/GenericDropdown";
+import { MAX_PROFILE_PHOTO_MB } from "@/lib/constants";
 
 const ACTIVITY_FALLBACK: LookupItem[] = [
   { id: -1, value: "sedentary", label: "Sedentary" },
@@ -71,8 +90,11 @@ export default function ProfilePage() {
   const [diets, setDiets] = useState<LookupItem[]>([]);
   const [selectedPhoto, setSelectedPhoto] = useState<File | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({
+  const [error, setError] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingTargets, setSavingTargets] = useState(false);
+
+  const [profileForm, setProfileForm] = useState({
     age: "",
     height: "",
     weight: "",
@@ -81,17 +103,20 @@ export default function ProfilePage() {
     activity_level: "",
     diet: "",
     health_history: "",
+  });
+
+  const [targetsForm, setTargetsForm] = useState({
     target_calories: "",
     target_protein: "",
     target_carbs: "",
     target_fats: "",
   });
 
-  const loadProfile = async () => {
+  const loadProfileData = useCallback(async () => {
     const loadedProfile = await getClientProfile();
     setProfile(loadedProfile);
     setSelectedPhoto(null);
-    setForm({
+    setProfileForm({
       age: loadedProfile.age?.toString() ?? "",
       height: loadedProfile.height?.toString() ?? "",
       weight: loadedProfile.weight?.toString() ?? "",
@@ -100,106 +125,35 @@ export default function ProfilePage() {
       activity_level: loadedProfile.activity_level ?? "",
       diet: loadedProfile.diet ?? "",
       health_history: loadedProfile.health_history ?? "",
+    });
+    setTargetsForm({
       target_calories: loadedProfile.target_calories?.toString() ?? "",
       target_protein: loadedProfile.target_protein?.toString() ?? "",
       target_carbs: loadedProfile.target_carbs?.toString() ?? "",
       target_fats: loadedProfile.target_fats?.toString() ?? "",
     });
-  };
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const load = async () => {
-      try {
-        await bootstrapLookups();
-        if (!isMounted) return;
-
-        setCountries(getCountries());
-        setGoals(getGoals());
-        setActivityLevels(getActivityLevels());
-        setDiets(getDiets());
-        await loadProfile();
-      } catch {
-        toast.error("Could not load your profile.");
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-
-    void load();
-
-    return () => {
-      isMounted = false;
-    };
   }, []);
 
-  const avatarUrl = useMemo(
-    () => resolveApiUrl(profile?.profile_photo_url),
-    [profile?.profile_photo_url],
-  );
-
-  const handleChange = (
-    event: React.ChangeEvent<
-      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-    >,
-  ) => {
-    const { name, value } = event.target;
-    setForm((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleSave = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setSaving(true);
-
+  const initLoad = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const targetFields = [
-        form.target_calories,
-        form.target_protein,
-        form.target_carbs,
-        form.target_fats,
-      ];
-      const hasAnyTargetValue = targetFields.some(
-        (value) => value.trim() !== "",
-      );
-      const hasAllTargetValues = targetFields.every(
-        (value) => value.trim() !== "",
-      );
-
-      if (hasAnyTargetValue && !hasAllTargetValues) {
-        toast.error("Set calories, protein, carbs, and fat targets together.");
-        return;
-      }
-
-      await patchClientProfile({
-        age: form.age ? Number(form.age) : undefined,
-        weight: form.weight ? Number(form.weight) : undefined,
-        height: form.height ? Number(form.height) : undefined,
-        health_history: form.health_history,
-        goal_id: form.goal_id ? Number(form.goal_id) : undefined,
-        country_id: form.country_id ? Number(form.country_id) : undefined,
-        activity_level: form.activity_level || undefined,
-        diet: form.diet || undefined,
-        profile_photo: selectedPhoto ?? undefined,
-      });
-
-      if (hasAllTargetValues) {
-        await patchClientProgressTargets({
-          target_calories: Number(form.target_calories),
-          target_protein: Number(form.target_protein),
-          target_carbs: Number(form.target_carbs),
-          target_fats: Number(form.target_fats),
-        });
-      }
-
-      await loadProfile();
-      toast.success("Profile updated successfully.");
+      await bootstrapLookups();
+      setCountries(getCountries());
+      setGoals(getGoals());
+      setActivityLevels(getActivityLevels());
+      setDiets(getDiets());
+      await loadProfileData();
     } catch {
-      toast.error("Failed to save your profile.");
+      setError("Could not load your profile details. Please try again.");
     } finally {
-      setSaving(false);
+      setLoading(false);
     }
-  };
+  }, [loadProfileData]);
+
+  useEffect(() => {
+    void initLoad();
+  }, [initLoad]);
 
   useEffect(() => {
     setDashboardHref(
@@ -207,382 +161,527 @@ export default function ProfilePage() {
     );
   }, []);
 
+  const avatarUrl = useMemo(
+    () => resolveApiUrl(profile?.profile_photo_url),
+    [profile?.profile_photo_url],
+  );
+
+  const handleSaveProfile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSavingProfile(true);
+    try {
+      await patchClientProfile({
+        age: profileForm.age ? Number(profileForm.age) : undefined,
+        weight: profileForm.weight ? Number(profileForm.weight) : undefined,
+        height: profileForm.height ? Number(profileForm.height) : undefined,
+        health_history: profileForm.health_history,
+        goal_id: profileForm.goal_id ? Number(profileForm.goal_id) : undefined,
+        country_id: profileForm.country_id
+          ? Number(profileForm.country_id)
+          : undefined,
+        activity_level: profileForm.activity_level || undefined,
+        diet: profileForm.diet || undefined,
+        profile_photo: selectedPhoto ?? undefined,
+      });
+      await loadProfileData();
+      toast.success("Health profile updated.");
+    } catch {
+      toast.error("Failed to save profile changes. Please try again.");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleSaveTargets = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const fields = [
+      targetsForm.target_calories,
+      targetsForm.target_protein,
+      targetsForm.target_carbs,
+      targetsForm.target_fats,
+    ];
+    if (fields.some((v) => v.trim() === "" || Number(v) <= 0)) {
+      toast.error(
+        "Please enter positive values for calories, protein, carbs, and fat targets.",
+      );
+      return;
+    }
+
+    setSavingTargets(true);
+    try {
+      await patchClientProgressTargets({
+        target_calories: Number(targetsForm.target_calories),
+        target_protein: Number(targetsForm.target_protein),
+        target_carbs: Number(targetsForm.target_carbs),
+        target_fats: Number(targetsForm.target_fats),
+      });
+      await loadProfileData();
+      toast.success("Daily nutrition targets updated.");
+    } catch {
+      toast.error("Failed to save nutrition targets. Please try again.");
+    } finally {
+      setSavingTargets(false);
+    }
+  };
+
   if (loading) {
     return (
-      <div className="flex justify-center p-12">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      <div className="flex justify-center py-16">
+        <Loader2 className="h-7 w-7 animate-spin text-brand" />
       </div>
     );
   }
 
-  if (!profile) {
+  if (error || !profile) {
     return (
-      <div className="mx-auto max-w-4xl space-y-6 p-12">
-        <div className="flex items-center gap-4">
-          <Button variant="ghost" asChild className="p-2">
-            <Link href={dashboardHref} aria-label="Back to dashboard">
-              <ArrowLeft className="h-5 w-5" />
+      <div className="mx-auto max-w-xl py-10 space-y-4">
+        <ErrorState
+          title="Profile unavailable"
+          message={error || "We could not load your profile."}
+          onRetry={() => void initLoad()}
+        />
+        <div className="text-center">
+          <Button variant="outline" asChild>
+            <Link href={dashboardHref}>
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back to Dashboard
             </Link>
           </Button>
-          <span className="text-sm text-muted-foreground">
-            Profile unavailable.
-          </span>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8">
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" asChild className="p-2">
-          <Link href={dashboardHref} aria-label="Back to dashboard">
-            <ArrowLeft className="h-5 w-5" />
-          </Link>
-        </Button>
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-foreground">
-            User Profile
-          </h1>
-          <p className="text-muted-foreground">
-            Manage your health metrics and profile details.
-          </p>
-        </div>
-      </div>
+    <div className="space-y-6 pb-12">
+      <PageHeader
+        title="My Profile"
+        description="Manage your health metrics, preferences, and daily nutrition targets."
+        action={
+          <Button variant="outline" size="sm" asChild>
+            <Link href={dashboardHref} aria-label="Back to dashboard">
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back to Dashboard
+            </Link>
+          </Button>
+        }
+      />
 
-      <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
-        <div className="space-y-6 md:col-span-1">
-          <Card className="shadow-sm">
-            <CardHeader className="pb-4">
-              <div className="mx-auto mb-2 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-4 border-card bg-background text-muted-foreground shadow-sm">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left Summary Card */}
+        <div className="lg:col-span-4">
+          <Card className="shadow-xs">
+            <CardHeader className="pb-4 text-center">
+              <div className="mx-auto mb-2 flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-border bg-muted text-muted-foreground">
                 {avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={avatarUrl}
                     alt={profile.username}
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <User className="h-12 w-12" />
+                  <User className="h-9 w-9" aria-hidden="true" />
                 )}
               </div>
-              <CardTitle className="text-center text-card-foreground">
+              <CardTitle className="text-card-foreground">
                 {profile.username}
               </CardTitle>
-              <CardDescription className="text-center">
-                {profile.email}
-              </CardDescription>
+              <CardDescription>{profile.email}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-3 rounded-xl border border-accent bg-accent p-4">
-                <div className="mb-1 flex items-center gap-2 font-medium text-primary">
-                  <Activity className="h-4 w-4" /> Health Stats
+              <div className="rounded-xl border border-brand/20 bg-brand/5 p-4 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-brand">
+                  <Activity className="h-4 w-4" aria-hidden="true" />
+                  Calculated Metrics
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-primary/80">BMI</span>
-                  <span className="font-bold text-foreground">
+                  <span className="text-muted-foreground">BMI</span>
+                  <span className="font-bold tabular-nums text-foreground">
                     {profile.bmi ?? "N/A"}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-primary/80">Est. BMR</span>
-                  <span className="font-bold text-foreground">
-                    {profile.bmr ?? "N/A"}{" "}
-                    <span className="text-xs font-normal">kcal</span>
+                  <span className="text-muted-foreground">Est. BMR</span>
+                  <span className="font-bold tabular-nums text-foreground">
+                    {profile.bmr ? `${profile.bmr} kcal` : "N/A"}
                   </span>
                 </div>
               </div>
-              <div className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
-                <div className="flex justify-between gap-4">
-                  <span className="text-muted-foreground">Goal</span>
-                  <span className="text-right font-medium">
-                    {profile.goal_name ?? "Not set"}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <span className="text-muted-foreground">Country</span>
-                  <span className="text-right font-medium">
-                    {profile.country_name ?? "Not set"}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <span className="text-muted-foreground">Calories</span>
-                  <span className="text-right font-medium">
-                    {profile.target_calories ?? "Not set"}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <span className="text-muted-foreground">Protein</span>
-                  <span className="text-right font-medium">
-                    {profile.target_protein ?? "Not set"}
-                    {profile.target_protein ? " g" : ""}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <span className="text-muted-foreground">Carbs</span>
-                  <span className="text-right font-medium">
-                    {profile.target_carbs ?? "Not set"}
-                    {profile.target_carbs ? " g" : ""}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <span className="text-muted-foreground">Fat</span>
-                  <span className="text-right font-medium">
-                    {profile.target_fats ?? "Not set"}
-                    {profile.target_fats ? " g" : ""}
-                  </span>
-                </div>
-              </div>
+
+              <dl className="divide-y divide-border rounded-xl border border-border bg-muted/20 px-4 text-sm">
+                {[
+                  { label: "Goal", value: profile.goal_name ?? "Not set" },
+                  { label: "Country", value: profile.country_name ?? "Not set" },
+                  {
+                    label: "Calories",
+                    value: profile.target_calories
+                      ? `${profile.target_calories} kcal`
+                      : "Not set",
+                  },
+                  {
+                    label: "Protein",
+                    value: profile.target_protein
+                      ? `${profile.target_protein} g`
+                      : "Not set",
+                  },
+                  {
+                    label: "Carbs",
+                    value: profile.target_carbs
+                      ? `${profile.target_carbs} g`
+                      : "Not set",
+                  },
+                  {
+                    label: "Fat",
+                    value: profile.target_fats
+                      ? `${profile.target_fats} g`
+                      : "Not set",
+                  },
+                ].map((row) => (
+                  <div
+                    key={row.label}
+                    className="flex items-center justify-between gap-4 py-2.5"
+                  >
+                    <dt className="text-muted-foreground">{row.label}</dt>
+                    <dd className="text-right font-medium text-foreground">
+                      {row.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
             </CardContent>
           </Card>
         </div>
 
-        <div className="md:col-span-2">
-          <Card className="shadow-sm">
-            <CardHeader>
-              <CardTitle className="text-card-foreground">
-                Edit Information
-              </CardTitle>
-              <CardDescription>
-                Updates to height or weight will refresh BMI and BMR from the
-                server.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleSave} className="space-y-5">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-3">
-                    <Label htmlFor="age" className="font-bold ml-1">
-                      Age
-                    </Label>
-                    <Input
-                      id="age"
-                      type="number"
-                      min={0}
-                      name="age"
-                      value={form.age}
-                      onChange={handleChange}
-                      className="h-auto py-4 px-6 rounded-2xl bg-card/40 backdrop-blur-md border-border shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
-                    />
-                  </div>
-                  <div className="space-y-3">
-                    <Label htmlFor="height" className="font-bold ml-1">
-                      Height (cm)
-                    </Label>
-                    <Input
-                      id="height"
-                      type="number"
-                      min={0}
-                      name="height"
-                      value={form.height}
-                      onChange={handleChange}
-                      className="h-auto py-4 px-6 rounded-2xl bg-card/40 backdrop-blur-md border-border shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
-                    />
-                  </div>
-                  <div className="space-y-3">
-                    <Label htmlFor="weight" className="font-bold ml-1">
-                      Weight (kg)
-                    </Label>
-                    <Input
-                      id="weight"
-                      type="number"
-                      min={0}
-                      step="0.1"
-                      name="weight"
-                      value={form.weight}
-                      onChange={handleChange}
-                      className="h-auto py-4 px-6 rounded-2xl bg-card/40 backdrop-blur-md border-border shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <GenericDropdown
-                      label="Country"
-                      value={form.country_id}
-                      options={countries.map((c) => ({
-                        label: optionLabel(c),
-                        value: String(c.id),
-                      }))}
-                      onChange={(val) =>
-                        setForm((prev) => ({ ...prev, country_id: val }))
-                      }
-                      placeholder="Select country"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <GenericDropdown
-                      label="Health Goal"
-                      value={form.goal_id}
-                      options={goals.map((g) => ({
-                        label: optionLabel(g),
-                        value: String(g.id),
-                      }))}
-                      onChange={(val) =>
-                        setForm((prev) => ({ ...prev, goal_id: val }))
-                      }
-                      placeholder="Select goal"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <GenericDropdown
-                      label="Activity Level"
-                      value={form.activity_level}
-                      options={(activityLevels.length > 0
-                        ? activityLevels
-                        : ACTIVITY_FALLBACK
-                      ).map((a) => ({
-                        label: optionLabel(a),
-                        value: optionValue(a),
-                      }))}
-                      onChange={(val) =>
-                        setForm((prev) => ({ ...prev, activity_level: val }))
-                      }
-                      placeholder="Select activity level"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <GenericDropdown
-                      label="Diet"
-                      value={form.diet}
-                      options={(diets.length > 0 ? diets : DIET_FALLBACK).map(
-                        (d) => ({
-                          label: optionLabel(d),
-                          value: optionValue(d),
-                        }),
-                      )}
-                      onChange={(val) =>
-                        setForm((prev) => ({ ...prev, diet: val }))
-                      }
-                      placeholder="Select diet"
-                    />
-                  </div>
-                </div>
+        {/* Right Tabbed Forms */}
+        <div className="lg:col-span-8">
+          <Tabs defaultValue="health" className="w-full space-y-4">
+            <TabsList className="grid w-full grid-cols-2 sm:w-fit">
+              <TabsTrigger value="health" className="gap-2">
+                <User className="h-4 w-4" aria-hidden="true" />
+                Personal & Health Info
+              </TabsTrigger>
+              <TabsTrigger value="targets" className="gap-2">
+                <Target className="h-4 w-4" aria-hidden="true" />
+                Daily Nutrition Targets
+              </TabsTrigger>
+            </TabsList>
 
-                <div className="space-y-3">
-                  <Label htmlFor="health_history" className="font-bold ml-1">
-                    Health History
-                  </Label>
-                  <textarea
-                    id="health_history"
-                    name="health_history"
-                    value={form.health_history}
-                    onChange={handleChange}
-                    className="min-h-[120px] w-full rounded-2xl border border-border bg-input/40 backdrop-blur-md p-4 px-6 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring shadow-[0_8px_32px_rgba(0,0,0,0.05)] transition-all duration-300 hover:bg-accent/50"
-                    placeholder="Enter any medical conditions or dietary restrictions..."
-                  />
-                </div>
+            {/* Tab 1: Personal & Health Info */}
+            <TabsContent value="health">
+              <Card className="shadow-xs">
+                <CardHeader>
+                  <CardTitle className="text-card-foreground">
+                    Personal & Health Information
+                  </CardTitle>
+                  <CardDescription>
+                    Updating your height, weight, or age automatically refreshes
+                    BMI and BMR on the server.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleSaveProfile} className="space-y-5">
+                    <FileUploadDropzone
+                      id="client-profile-photo"
+                      variant="avatar"
+                      label="Profile Photo"
+                      helperText={`JPG, PNG, or WebP up to ${MAX_PROFILE_PHOTO_MB} MB.`}
+                      maxSizeMB={MAX_PROFILE_PHOTO_MB}
+                      value={selectedPhoto}
+                      existingPreviewUrl={avatarUrl}
+                      onChange={setSelectedPhoto}
+                    />
 
-                <div className="space-y-4 rounded-2xl border border-border bg-card/50 p-5">
-                  <div>
-                    <h3 className="text-base font-semibold text-foreground">
-                      Daily Targets
-                    </h3>
-                    <p className="text-sm text-muted-foreground">
-                      These values power your calorie and macro tracking across
-                      the dashboard.
-                    </p>
-                  </div>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="age">Age (years)</Label>
+                        <Input
+                          id="age"
+                          type="number"
+                          min={16}
+                          max={100}
+                          value={profileForm.age}
+                          onChange={(e) =>
+                            setProfileForm((p) => ({ ...p, age: e.target.value }))
+                          }
+                        />
+                      </div>
 
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div className="space-y-3">
-                      <Label
-                        htmlFor="target_calories"
-                        className="font-bold ml-1"
-                      >
-                        Target Calories (kcal)
+                      <div className="space-y-1.5">
+                        <Label htmlFor="height">Height (cm)</Label>
+                        <Input
+                          id="height"
+                          type="number"
+                          min={100}
+                          max={250}
+                          value={profileForm.height}
+                          onChange={(e) =>
+                            setProfileForm((p) => ({
+                              ...p,
+                              height: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="weight">Weight (kg)</Label>
+                        <Input
+                          id="weight"
+                          type="number"
+                          min={20}
+                          max={350}
+                          step="0.1"
+                          value={profileForm.weight}
+                          onChange={(e) =>
+                            setProfileForm((p) => ({
+                              ...p,
+                              weight: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="profile-country">Country</Label>
+                        <Select
+                          value={profileForm.country_id}
+                          onValueChange={(val) =>
+                            setProfileForm((p) => ({ ...p, country_id: val }))
+                          }
+                        >
+                          <SelectTrigger
+                            id="profile-country"
+                            className="h-10 w-full bg-background"
+                          >
+                            <SelectValue placeholder="Select country" />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-60">
+                            {countries.map((c) => (
+                              <SelectItem key={c.id} value={String(c.id)}>
+                                {optionLabel(c)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="profile-goal">Health Goal</Label>
+                        <Select
+                          value={profileForm.goal_id}
+                          onValueChange={(val) =>
+                            setProfileForm((p) => ({ ...p, goal_id: val }))
+                          }
+                        >
+                          <SelectTrigger
+                            id="profile-goal"
+                            className="h-10 w-full bg-background"
+                          >
+                            <SelectValue placeholder="Select goal" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {goals.map((g) => (
+                              <SelectItem key={g.id} value={String(g.id)}>
+                                {optionLabel(g)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="profile-activity">Activity Level</Label>
+                        <Select
+                          value={profileForm.activity_level}
+                          onValueChange={(val) =>
+                            setProfileForm((p) => ({
+                              ...p,
+                              activity_level: val,
+                            }))
+                          }
+                        >
+                          <SelectTrigger
+                            id="profile-activity"
+                            className="h-10 w-full bg-background"
+                          >
+                            <SelectValue placeholder="Select activity level" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(activityLevels.length > 0
+                              ? activityLevels
+                              : ACTIVITY_FALLBACK
+                            ).map((a) => (
+                              <SelectItem
+                                key={String(a.id)}
+                                value={optionValue(a)}
+                              >
+                                {optionLabel(a)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <Label htmlFor="profile-diet">Diet Preference</Label>
+                        <Select
+                          value={profileForm.diet}
+                          onValueChange={(val) =>
+                            setProfileForm((p) => ({ ...p, diet: val }))
+                          }
+                        >
+                          <SelectTrigger
+                            id="profile-diet"
+                            className="h-10 w-full bg-background"
+                          >
+                            <SelectValue placeholder="Select diet" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(diets.length > 0 ? diets : DIET_FALLBACK).map(
+                              (d) => (
+                                <SelectItem
+                                  key={String(d.id)}
+                                  value={optionValue(d)}
+                                >
+                                  {optionLabel(d)}
+                                </SelectItem>
+                              ),
+                            )}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="health_history">
+                        Health History & Dietary Restrictions
                       </Label>
-                      <Input
-                        id="target_calories"
-                        type="number"
-                        min={0}
-                        step="0.1"
-                        name="target_calories"
-                        value={form.target_calories}
-                        onChange={handleChange}
-                        className="h-auto rounded-2xl border-border bg-card/40 px-6 py-4 shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
+                      <Textarea
+                        id="health_history"
+                        rows={4}
+                        value={profileForm.health_history}
+                        onChange={(e) =>
+                          setProfileForm((p) => ({
+                            ...p,
+                            health_history: e.target.value,
+                          }))
+                        }
+                        placeholder="List any allergies, medical conditions, or dietary restrictions..."
                       />
                     </div>
-                    <div className="space-y-3">
-                      <Label
-                        htmlFor="target_protein"
-                        className="font-bold ml-1"
-                      >
-                        Target Protein (g)
-                      </Label>
-                      <Input
-                        id="target_protein"
-                        type="number"
-                        min={0}
-                        step="0.1"
-                        name="target_protein"
-                        value={form.target_protein}
-                        onChange={handleChange}
-                        className="h-auto rounded-2xl border-border bg-card/40 px-6 py-4 shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
-                      />
-                    </div>
-                    <div className="space-y-3">
-                      <Label htmlFor="target_carbs" className="font-bold ml-1">
-                        Target Carbs (g)
-                      </Label>
-                      <Input
-                        id="target_carbs"
-                        type="number"
-                        min={0}
-                        step="0.1"
-                        name="target_carbs"
-                        value={form.target_carbs}
-                        onChange={handleChange}
-                        className="h-auto rounded-2xl border-border bg-card/40 px-6 py-4 shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
-                      />
-                    </div>
-                    <div className="space-y-3">
-                      <Label htmlFor="target_fats" className="font-bold ml-1">
-                        Target Fat (g)
-                      </Label>
-                      <Input
-                        id="target_fats"
-                        type="number"
-                        min={0}
-                        step="0.1"
-                        name="target_fats"
-                        value={form.target_fats}
-                        onChange={handleChange}
-                        className="h-auto rounded-2xl border-border bg-card/40 px-6 py-4 shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
-                      />
-                    </div>
-                  </div>
-                </div>
 
-                <div className="space-y-3">
-                  <Label htmlFor="profile_photo" className="font-bold ml-1">
-                    Profile Photo
-                  </Label>
-                  <Input
-                    id="profile_photo"
-                    type="file"
-                    accept="image/*"
-                    onChange={(event) =>
-                      setSelectedPhoto(event.target.files?.[0] ?? null)
-                    }
-                    className="file:rounded-md file:border-0 file:bg-primary file:px-4 file:text-sm file:font-medium file:text-primary-foreground h-auto py-4 px-6 rounded-2xl bg-card/40 backdrop-blur-md border-border shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
-                  />
-                </div>
-                <div className="flex justify-end">
-                  <Button
-                    type="submit"
-                    isLoading={saving}
-                    className="w-full sm:w-auto"
-                  >
-                    {selectedPhoto ? (
-                      <Camera className="mr-2 h-4 w-4" />
-                    ) : (
-                      <Save className="mr-2 h-4 w-4" />
-                    )}
-                    Save Changes
-                  </Button>
-                </div>
-              </form>
-            </CardContent>
-          </Card>
+                    <div className="flex justify-end">
+                      <Button type="submit" isLoading={savingProfile}>
+                        <Save className="h-4 w-4" aria-hidden="true" />
+                        Save Health Profile
+                      </Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+            </TabsContent>
+
+            {/* Tab 2: Daily Nutrition Targets */}
+            <TabsContent value="targets">
+              <Card className="shadow-xs">
+                <CardHeader>
+                  <CardTitle className="text-card-foreground">
+                    Daily Nutrition Targets
+                  </CardTitle>
+                  <CardDescription>
+                    These targets power your dashboard progress ring, remaining
+                    calories, and meal history bars.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleSaveTargets} className="space-y-5">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="target_calories">
+                          Daily Calories (kcal)
+                        </Label>
+                        <Input
+                          id="target_calories"
+                          type="number"
+                          min={1}
+                          step="1"
+                          value={targetsForm.target_calories}
+                          onChange={(e) =>
+                            setTargetsForm((p) => ({
+                              ...p,
+                              target_calories: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g., 2000"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="target_protein">Protein (g)</Label>
+                        <Input
+                          id="target_protein"
+                          type="number"
+                          min={1}
+                          step="0.5"
+                          value={targetsForm.target_protein}
+                          onChange={(e) =>
+                            setTargetsForm((p) => ({
+                              ...p,
+                              target_protein: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g., 140"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="target_carbs">Carbohydrates (g)</Label>
+                        <Input
+                          id="target_carbs"
+                          type="number"
+                          min={1}
+                          step="0.5"
+                          value={targetsForm.target_carbs}
+                          onChange={(e) =>
+                            setTargetsForm((p) => ({
+                              ...p,
+                              target_carbs: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g., 220"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="target_fats">Fats (g)</Label>
+                        <Input
+                          id="target_fats"
+                          type="number"
+                          min={1}
+                          step="0.5"
+                          value={targetsForm.target_fats}
+                          onChange={(e) =>
+                            setTargetsForm((p) => ({
+                              ...p,
+                              target_fats: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g., 65"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end">
+                      <Button type="submit" isLoading={savingTargets}>
+                        <Save className="h-4 w-4" aria-hidden="true" />
+                        Save Daily Targets
+                      </Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
         </div>
       </div>
     </div>

@@ -1,28 +1,36 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import {
-  Card,
-  CardContent,
-  CardFooter,
-} from "@/components/ui/Card";
-import { Button } from "@/components/ui/Button";
-import { Loader2, Send, Trash2, Heart, MessageCircle, ImageIcon, X, ExternalLink } from "lucide-react";
-import { deleteCommunityPost, getClientOwnPosts, postCreateCommunityPost, type CommunityPost } from "@/lib/client/service";
-import { resolveApiUrl } from "@/lib/api";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { toast } from "sonner";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+  ExternalLink,
+  Heart,
+  Loader2,
+  MessageCircle,
+  MessageSquare,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Card, CardContent, CardFooter } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { Textarea } from "@/components/ui/textarea";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { FileUploadDropzone } from "@/components/ui/FileUploadDropzone";
+import {
+  deleteCommunityPost,
+  getClientOwnPosts,
+  postCreateCommunityPost,
+  type CommunityPost,
+} from "@/lib/client/service";
+import { resolveApiUrl } from "@/lib/api";
+import { formatDate } from "@/lib/formatters";
 
 type CommunityPostWithLikes = CommunityPost & {
   likes_count?: number;
@@ -31,70 +39,71 @@ type CommunityPostWithLikes = CommunityPost & {
 export default function CommunityDashboardPage() {
   const [posts, setPosts] = useState<CommunityPostWithLikes[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [newPost, setNewPost] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [postToDelete, setPostToDelete] = useState<number | null>(null);
-
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      setImageFile(file);
-      setImagePreview(URL.createObjectURL(file));
-    }
-  };
-
-  const removeImage = () => {
-    setImageFile(null);
-    setImagePreview(null);
-  };
 
   useEffect(() => {
-    const fetchPosts = async () => {
-      try {
-        const fetchedPosts = await getClientOwnPosts();
-        setPosts(fetchedPosts);
-      } catch (error) {
-        console.error("Failed to fetch posts:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchPosts();
+    if (!imageFile) {
+      setImagePreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(imageFile);
+    setImagePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [imageFile]);
+  const [postToDelete, setPostToDelete] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const fetchPosts = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const fetchedPosts = await getClientOwnPosts();
+      setPosts(Array.isArray(fetchedPosts) ? fetchedPosts : []);
+    } catch (err) {
+      console.error("Failed to fetch posts:", err);
+      setError("We couldn't load your community posts. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleDeletePost = (postId: number) => {
-    setPostToDelete(postId);
-  };
+  useEffect(() => {
+    void fetchPosts();
+  }, [fetchPosts]);
 
   const confirmDeletePost = async () => {
     if (postToDelete === null) return;
+    setDeleting(true);
     try {
       await deleteCommunityPost(postToDelete);
-      setPosts(posts.filter((p) => p.id !== postToDelete));
-      toast.success("Post deleted successfully");
+      setPosts((prev) => prev.filter((p) => p.id !== postToDelete));
+      toast.success("Post deleted.");
+      setPostToDelete(null);
     } catch (err) {
       console.error("Error deleting post:", err);
-      setPosts(posts.filter((p) => p.id !== postToDelete));
+      toast.error("Could not delete this post. Please try again.");
     } finally {
-      setPostToDelete(null);
+      setDeleting(false);
     }
   };
 
   const handlePost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPost && !imageFile) return;
+    if (!newPost.trim() && !imageFile) return;
     setSubmitting(true);
     try {
-      await postCreateCommunityPost({ content: newPost, image: imageFile });
+      await postCreateCommunityPost({
+        content: newPost.trim(),
+        image: imageFile,
+      });
       toast.success("Post submitted and is pending moderation.");
       setNewPost("");
-      removeImage();
-      
-      // Refresh posts
-      const updatedPosts = await getClientOwnPosts();
-      setPosts(updatedPosts);
+      setImageFile(null);
+      await fetchPosts();
     } catch (err) {
       console.error("Error creating post:", err);
       toast.error("We couldn't submit your post. Please try again.");
@@ -104,57 +113,70 @@ export default function CommunityDashboardPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-foreground">
-            My Community Feed
-          </h1>
-          <p className="text-muted-foreground">
-            Manage your posts and see your contribution to the community.
-          </p>
-        </div>
-        <Link href="/community">
-          <Button variant="outline" className="flex items-center gap-2">
-            <ExternalLink className="w-4 h-4" />
-            Go to Global Community
+    <div className="space-y-8 pb-12">
+      <PageHeader
+        title="My Community Posts"
+        description="Publish updates to the SVMB community and track moderation status."
+        action={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/community">
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+              Public Community
+            </Link>
           </Button>
-        </Link>
-      </div>
+        }
+      />
 
-      <Card className="shadow-sm border-primary/10">
-        <CardContent className="p-4 sm:p-6">
-          <form onSubmit={handlePost} className="flex flex-col gap-3">
-            <textarea
+      <Card className="shadow-xs">
+        <CardContent className="p-5">
+          <form onSubmit={handlePost} className="flex flex-col gap-4">
+            <Textarea
               value={newPost}
               onChange={(e) => setNewPost(e.target.value)}
-              placeholder="What's on your mind? Share your progress..."
-              className="w-full min-h-[100px] p-4 text-sm rounded-xl border border-border bg-background text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none transition-all"
+              aria-label="Share a community post"
+              placeholder="Share a milestone, recipe idea, or question with the SVMB community..."
+              rows={3}
+              className="resize-none"
             />
-            {imagePreview && (
-              <div className="relative inline-block w-max">
-                <Image unoptimized src={imagePreview} alt="Preview" width={300} height={200} className="max-h-48 rounded-lg object-contain border border-border" />
-                <button type="button" onClick={removeImage} className="absolute -top-2 -right-2 bg-destructive text-destructive-foreground rounded-full p-1 shadow-md hover:opacity-90" aria-label="Remove image">
-                  <X className="w-4 h-4" />
+
+            {imagePreview ? (
+              <div className="relative w-fit overflow-hidden rounded-lg border border-border">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={imagePreview}
+                  alt="Selected post attachment preview"
+                  className="max-h-40 w-auto object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => setImageFile(null)}
+                  aria-label="Remove image"
+                  title="Remove image"
+                  className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-background/90 text-foreground shadow-sm transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
-            )}
-            <div className="flex justify-between items-center">
-              <label className="cursor-pointer flex items-center gap-2 text-muted-foreground hover:text-primary transition-colors text-sm font-medium">
-                <ImageIcon className="w-5 h-5" />
-                <span>Attach Image</span>
-                <input type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
-              </label>
+            ) : null}
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <FileUploadDropzone
+                id="client-community-image"
+                variant="inline"
+                buttonText="Attach Image"
+                maxSizeMB={5}
+                value={imageFile}
+                onChange={setImageFile}
+                removeAriaLabel="Remove image"
+              />
               <Button
                 type="submit"
-                disabled={(!newPost && !imageFile) || submitting}
-                className="rounded-lg px-6"
+                disabled={(!newPost.trim() && !imageFile) || submitting}
+                isLoading={submitting}
               >
-                {submitting ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
-                  <Send className="w-4 h-4 mr-2" />
-                )}
+                {!submitting ? (
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                ) : null}
                 Share Post
               </Button>
             </div>
@@ -163,98 +185,105 @@ export default function CommunityDashboardPage() {
       </Card>
 
       <div className="space-y-4">
-        <h2 className="text-xl font-semibold text-foreground tracking-wide border-b border-border pb-2">
+        <h2 className="border-b border-border pb-2 text-lg font-semibold text-foreground">
           My Recent Posts
         </h2>
+
         {loading ? (
-          <div className="flex justify-center p-12">
-            <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <div className="flex justify-center py-12">
+            <Loader2 className="h-7 w-7 animate-spin text-brand" />
           </div>
+        ) : error ? (
+          <ErrorState
+            title="Could not load posts"
+            message={error}
+            onRetry={() => void fetchPosts()}
+          />
         ) : posts.length === 0 ? (
-          <p className="text-center text-muted-foreground py-8">
-            You haven&apos;t shared anything yet.
-          </p>
+          <EmptyState
+            icon={<MessageSquare className="h-6 w-6" aria-hidden="true" />}
+            title="No posts yet"
+            description="Write your first post above to share progress or ask a question."
+          />
         ) : (
-          Array.isArray(posts) &&
-          posts.map((post) => (
-            <Card key={post.id} className="shadow-sm overflow-hidden">
-              <CardContent className="p-5">
-                <div className="flex justify-between items-start mb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-full bg-primary/15 text-primary flex items-center justify-center font-bold text-sm">
-                      Me
+          posts.map((post) => {
+            const imageUrl = resolveApiUrl(post.image_url);
+            return (
+              <Card key={post.id} className="overflow-hidden shadow-xs">
+                <CardContent className="p-5">
+                  <div className="mb-3 flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand/15 text-xs font-bold text-brand">
+                        Me
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-foreground">
+                          {post.author_username}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatDate(post.created_at)}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-semibold text-foreground">
-                        {post.author_username}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {new Date(post.created_at).toLocaleDateString()}
-                      </p>
+                    <div className="flex items-center gap-2">
+                      <StatusBadge status={post.status || "pending"} />
+                      <button
+                        type="button"
+                        onClick={() => setPostToDelete(post.id)}
+                        className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        title="Delete post"
+                        aria-label="Delete post"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`text-xs px-2 py-1 rounded font-medium ${
-                        ["approved", "published"].includes((post.status || "").toLowerCase()) 
-                          ? "bg-accent text-primary" 
-                          : "bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-500"
-                      }`}
-                    >
-                      {(post.status || "PENDING").toUpperCase()}
-                    </span>
-                    <button
-                      onClick={() => handleDeletePost(post.id)}
-                      className="p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors"
-                      title="Delete post"
-                      aria-label="Delete post"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-                <p className="text-foreground/80 text-sm leading-relaxed whitespace-pre-wrap">
-                  {post.content}
-                </p>
-                {resolveApiUrl(post.image_url) && (
-                  <div className="mt-4 border border-border rounded-lg overflow-hidden">
-                    <Image unoptimized src={resolveApiUrl(post.image_url)!} alt="Post attachment" width={800} height={400} className="max-h-80 w-full object-cover" />
-                  </div>
-                )}
-              </CardContent>
-              <CardFooter className="px-5 py-3 border-t border-border flex gap-4 bg-muted/30">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <Heart className="w-4 h-4" /> {post.likes_count || 0} Likes
-                </div>
-                <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <MessageCircle className="w-4 h-4" /> {post.comments?.length || 0} Comments
-                </div>
-              </CardFooter>
-            </Card>
-          ))
+
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-card-foreground">
+                    {post.content}
+                  </p>
+
+                  {imageUrl ? (
+                    <div className="mt-4 overflow-hidden rounded-lg border border-border">
+                      <Image
+                        unoptimized
+                        src={imageUrl}
+                        alt="Post attachment"
+                        width={800}
+                        height={400}
+                        className="max-h-80 w-full object-cover"
+                      />
+                    </div>
+                  ) : null}
+                </CardContent>
+                <CardFooter className="flex gap-4 border-t border-border bg-muted/30 px-5 py-3 text-xs font-medium text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Heart className="h-3.5 w-3.5" aria-hidden="true" />
+                    {post.likes_count || 0} Likes
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    {post.comments?.length || 0} Comments
+                  </span>
+                </CardFooter>
+              </Card>
+            );
+          })
         )}
       </div>
 
-      {/* Delete Post Confirmation Dialog */}
-      <AlertDialog open={postToDelete !== null} onOpenChange={(open) => !open && setPostToDelete(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Post</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete this post? This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setPostToDelete(null)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmDeletePost}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Delete Post
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={postToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setPostToDelete(null);
+        }}
+        title="Delete post?"
+        description="Are you sure you want to delete this post? This action cannot be undone."
+        confirmLabel="Delete Post"
+        variant="destructive"
+        isLoading={deleting}
+        onConfirm={() => void confirmDeletePost()}
+      />
     </div>
   );
 }

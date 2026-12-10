@@ -1,20 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Button } from "@/components/ui/Button";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
+  ArrowRight,
   Calendar,
   Camera,
   CheckCircle2,
+  ClipboardList,
   Flame,
-  Info,
-  ListTodo,
   Loader2,
   Plus,
-  Star,
   Target,
+  Utensils,
 } from "lucide-react";
-import Link from "next/link";
+import { Button } from "@/components/ui/Button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   ClientConsultation,
   ClientUserPlan,
@@ -25,6 +28,11 @@ import {
   getClientUserPlans,
 } from "@/lib/client";
 import { formatClientName } from "@/lib/utils";
+import {
+  formatDate,
+  formatTimeString,
+  getTimeOfDayGreeting,
+} from "@/lib/formatters";
 
 interface ChartPoint {
   date: string;
@@ -44,6 +52,7 @@ function getPlanTitle(plan: ClientUserPlan | null): string {
 
 export default function ClientDashboardPage() {
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [profileName, setProfileName] = useState("there");
   const [activePlan, setActivePlan] = useState<ClientUserPlan | null>(null);
   const [nextConsultation, setNextConsultation] =
@@ -59,96 +68,90 @@ export default function ClientDashboardPage() {
   const [chartData, setChartData] = useState<ChartPoint[]>([]);
   const [showTargetsReminder, setShowTargetsReminder] = useState(false);
 
-  useEffect(() => {
-    let isMounted = true;
+  const fetchDashboardData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const today = new Date();
+    const startDate = formatDateParam(addDays(today, -6));
+    const endDate = formatDateParam(today);
 
-    const fetchDashboardData = async () => {
-      const today = new Date();
-      const startDate = formatDateParam(addDays(today, -6));
-      const endDate = formatDateParam(today);
+    try {
+      const [profile, plans, progress, consultations] = await Promise.all([
+        getClientProfile(),
+        getClientUserPlans().catch(() => []),
+        getClientProgress(startDate, endDate).catch(() => []),
+        getClientConsultations().catch(() => []),
+      ]);
 
-      try {
-        const [profile, plans, progress, consultations] = await Promise.all([
-          getClientProfile(),
-          getClientUserPlans().catch(() => []),
-          getClientProgress(startDate, endDate).catch(() => []),
-          getClientConsultations().catch(() => []),
-        ]);
+      setProfileName(formatClientName(profile.username));
 
-        if (!isMounted) return;
+      const currentPlan =
+        plans.find((plan) => plan.status === "active") ?? null;
+      setActivePlan(currentPlan);
 
-        setProfileName(formatClientName(profile.username));
+      const upcoming =
+        consultations
+          .filter((consultation) => consultation.status === "scheduled")
+          .sort(
+            (a, b) =>
+              new Date(
+                `${a.appointment_date}T${a.start_time ?? "00:00"}`,
+              ).getTime() -
+              new Date(
+                `${b.appointment_date}T${b.start_time ?? "00:00"}`,
+              ).getTime(),
+          )[0] ?? null;
+      setNextConsultation(upcoming);
 
-        const currentPlan =
-          plans.find((plan) => plan.status === "active") ?? null;
-        setActivePlan(currentPlan);
+      const todayStr = formatDateParam(today);
+      const progressByDate = new Map(
+        progress.map((log) => [log.log_date, log]),
+      );
+      const todayLog = progressByDate.get(todayStr);
+      const resolvedTargets = {
+        calories: todayLog?.target_calories ?? profile.target_calories ?? null,
+        protein: todayLog?.target_protein ?? profile.target_protein ?? null,
+        carbs: todayLog?.target_carbs ?? profile.target_carbs ?? null,
+        fats: todayLog?.target_fats ?? profile.target_fats ?? null,
+      };
 
-        const upcoming =
-          consultations
-            .filter((consultation) => consultation.status === "scheduled")
-            .sort(
-              (a, b) =>
-                new Date(
-                  `${a.appointment_date}T${a.start_time ?? "00:00"}`,
-                ).getTime() -
-                new Date(
-                  `${b.appointment_date}T${b.start_time ?? "00:00"}`,
-                ).getTime(),
-            )[0] ?? null;
-        setNextConsultation(upcoming);
+      setTodayIntake(todayLog?.total_calories_consumed ?? 0);
+      setTodayMacros({
+        protein: todayLog?.total_protein_consumed ?? 0,
+        carbs: todayLog?.total_carbs_consumed ?? 0,
+        fats: todayLog?.total_fats_consumed ?? 0,
+      });
+      setDailyTarget(resolvedTargets.calories);
+      setGoalAchieved(todayLog?.is_goal_achieved ?? false);
+      setShowTargetsReminder(
+        Object.values(resolvedTargets).some(
+          (value) => value === null || value === undefined || value <= 0,
+        ),
+      );
 
-        const todayStr = formatDateParam(today);
-        const progressByDate = new Map(
-          progress.map((log) => [log.log_date, log]),
-        );
-        const todayLog = progressByDate.get(todayStr);
-        const resolvedTargets = {
-          calories:
-            todayLog?.target_calories ?? profile.target_calories ?? null,
-          protein: todayLog?.target_protein ?? profile.target_protein ?? null,
-          carbs: todayLog?.target_carbs ?? profile.target_carbs ?? null,
-          fats: todayLog?.target_fats ?? profile.target_fats ?? null,
-        };
-
-        setTodayIntake(todayLog?.total_calories_consumed ?? 0);
-        setTodayMacros({
-          protein: todayLog?.total_protein_consumed ?? 0,
-          carbs: todayLog?.total_carbs_consumed ?? 0,
-          fats: todayLog?.total_fats_consumed ?? 0,
+      const points: ChartPoint[] = [];
+      for (let offset = -6; offset <= 0; offset += 1) {
+        const date = addDays(today, offset);
+        const dateStr = formatDateParam(date);
+        const log = progressByDate.get(dateStr);
+        points.push({
+          date: dateStr,
+          name: date.toLocaleDateString("en-US", { weekday: "short" }),
+          intake: log?.total_calories_consumed ?? 0,
         });
-        setDailyTarget(resolvedTargets.calories);
-        setGoalAchieved(todayLog?.is_goal_achieved ?? false);
-        setShowTargetsReminder(
-          Object.values(resolvedTargets).some(
-            (value) => value === null || value === undefined || value <= 0,
-          ),
-        );
-
-        const points: ChartPoint[] = [];
-        for (let offset = -6; offset <= 0; offset += 1) {
-          const date = addDays(today, offset);
-          const dateStr = formatDateParam(date);
-          const log = progressByDate.get(dateStr);
-          points.push({
-            date: dateStr,
-            name: date.toLocaleDateString("en-US", { weekday: "short" }),
-            intake: log?.total_calories_consumed ?? 0,
-          });
-        }
-        setChartData(points);
-      } catch (error) {
-        console.error("Failed to load dashboard data", error);
-      } finally {
-        if (isMounted) setLoading(false);
       }
-    };
-
-    void fetchDashboardData();
-
-    return () => {
-      isMounted = false;
-    };
+      setChartData(points);
+    } catch (err) {
+      console.error("Failed to load dashboard data", err);
+      setError("We couldn't load your dashboard summary. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void fetchDashboardData();
+  }, [fetchDashboardData]);
 
   const remainingCalories =
     dailyTarget !== null ? Math.max(0, dailyTarget - todayIntake) : null;
@@ -160,7 +163,10 @@ export default function ClientDashboardPage() {
   const chartScaleMax = useMemo(() => {
     const maxIntake = Math.max(0, ...chartData.map((d) => d.intake));
     const targetVal = dailyTarget && dailyTarget > 0 ? dailyTarget : 2000;
-    return Math.max(2400, Math.ceil(Math.max(maxIntake, targetVal * 1.15) / 400) * 400);
+    return Math.max(
+      2400,
+      Math.ceil(Math.max(maxIntake, targetVal * 1.15) / 400) * 400,
+    );
   }, [chartData, dailyTarget]);
 
   const targetMarkerPercent = useMemo(() => {
@@ -174,138 +180,120 @@ export default function ClientDashboardPage() {
 
   if (loading) {
     return (
-      <div className="flex h-[60vh] items-center justify-center">
-        <Loader2 className="h-10 w-10 animate-spin text-primary" />
+      <div className="flex h-[55vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-brand" />
       </div>
     );
   }
 
+  if (error) {
+    return (
+      <div className="mx-auto max-w-xl py-12">
+        <ErrorState
+          title="Dashboard unavailable"
+          message={error}
+          onRetry={() => void fetchDashboardData()}
+        />
+      </div>
+    );
+  }
+
+  const greeting = getTimeOfDayGreeting();
+
   return (
-    <div className="mx-auto flex max-w-[1240px] flex-col gap-4 pb-10">
-      {showTargetsReminder && (
-        <div className="rounded-[28px] border border-border bg-card p-5 shadow-xs transition-all">
-          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-start gap-3.5 md:items-center">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-accent text-primary">
-                <Target className="h-5 w-5" />
-              </div>
-              <div className="space-y-0.5">
-                <p className="text-xs font-bold uppercase tracking-widest text-primary">
-                  Daily Targets Missing
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  Set your calorie, protein, carbs, and fat goals to unlock full
-                  progress tracking.
-                </p>
-              </div>
+    <div className="flex flex-col gap-6 pb-8">
+      {showTargetsReminder ? (
+        <div className="flex flex-col gap-4 rounded-xl border border-brand/25 bg-card p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3.5 sm:items-center">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent text-brand">
+              <Target className="h-5 w-5" aria-hidden="true" />
             </div>
-
-            <Button
-              asChild
-              className="w-full rounded-full px-6 font-semibold md:w-auto"
-            >
-              <Link href="/client/profile">Set Targets</Link>
-            </Button>
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-brand">
+                Set Your Daily Nutrition Targets
+              </p>
+              <p className="mt-0.5 text-sm text-muted-foreground">
+                Add calorie, protein, carbs, and fat targets in your profile to
+                track daily completion accurately.
+              </p>
+            </div>
           </div>
+          <Button asChild size="sm" className="w-full sm:w-auto shrink-0">
+            <Link href="/client/profile">Set Targets</Link>
+          </Button>
         </div>
-      )}
+      ) : null}
 
-      {/* Hero Banner with Integrated Quick Actions */}
-      <div className="relative overflow-hidden rounded-[36px] md:rounded-[44px] border border-border bg-card bg-section-hero p-7 md:px-10 md:py-9 flex flex-col justify-between gap-7 shadow-xs">
-        {/* Decorative concentric circles */}
-        <svg
-          className="pointer-events-none absolute -top-20 -right-10 h-[400px] w-[400px] opacity-60"
-          viewBox="0 0 400 400"
-          fill="none"
-          aria-hidden="true"
-        >
-          <circle
-            cx="250"
-            cy="150"
-            r="100"
-            stroke="var(--border)"
-            strokeWidth="1.5"
-          />
-          <circle
-            cx="250"
-            cy="150"
-            r="150"
-            stroke="var(--border)"
-            strokeWidth="1.5"
-          />
-          <circle
-            cx="250"
-            cy="150"
-            r="200"
-            stroke="var(--border)"
-            strokeWidth="1.5"
-          />
-          <circle
-            cx="250"
-            cy="150"
-            r="250"
-            stroke="var(--border)"
-            strokeWidth="1.5"
-          />
-        </svg>
-
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-          <h1 className="text-4xl md:text-[52px] font-bold tracking-tight text-foreground leading-[1.05]">
-            Good morning, {profileName}!
-          </h1>
-          <Link
-            href="/client/calorie-tracker"
-            className="inline-flex items-center gap-3 rounded-full bg-primary bg-btn-primary text-primary-foreground px-7 py-4 text-base font-bold transition-transform hover:-translate-y-0.5 shadow-sm"
-          >
-            <Plus className="h-[18px] w-[18px] stroke-[2.5]" />
-            Log New Meal
-          </Link>
+      {/* Hero Welcome Banner */}
+      <section className="rounded-2xl border border-border bg-card p-6 sm:p-8 shadow-xs space-y-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-brand">
+              Client Overview
+            </p>
+            <h1 className="mt-1 font-display text-3xl font-bold tracking-tight text-card-foreground sm:text-4xl">
+              {greeting}, {profileName}
+            </h1>
+          </div>
+          <Button asChild size="lg" className="w-full sm:w-auto">
+            <Link href="/client/calorie-tracker?tab=ai">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Log Meal
+            </Link>
+          </Button>
         </div>
 
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-          <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-border pt-4">
+          <span className="mr-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Quick Actions
           </span>
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              href="/client/calorie-tracker"
-              className="inline-flex items-center gap-2.5 rounded-full border border-border bg-accent/60 hover:bg-accent px-5 py-2.5 text-[13px] font-semibold text-foreground transition-colors"
-            >
-              <Camera className="h-4 w-4 text-primary" />
-              Upload Meal
+          <Button asChild variant="outline" size="sm">
+            <Link href="/client/calorie-tracker?tab=ai">
+              <Camera className="h-4 w-4 text-brand" aria-hidden="true" />
+              AI Meal Scan
             </Link>
-            <Link
-              href="/client/consultations"
-              className="inline-flex items-center gap-2.5 rounded-full border border-border bg-accent/60 hover:bg-accent px-5 py-2.5 text-[13px] font-semibold text-foreground transition-colors"
-            >
-              <Calendar className="h-4 w-4 text-primary" />
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/client/calorie-tracker?tab=manual">
+              <Utensils className="h-4 w-4 text-brand" aria-hidden="true" />
+              Manual Entry
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/consultations">
+              <Calendar className="h-4 w-4 text-brand" aria-hidden="true" />
               Book Consultation
             </Link>
-            <Link
-              href="/client/meal-plans"
-              className="inline-flex items-center gap-2.5 rounded-full border border-border bg-accent/60 hover:bg-accent px-5 py-2.5 text-[13px] font-semibold text-foreground transition-colors"
-            >
-              <ListTodo className="h-4 w-4 text-primary" />
-              View Digital Plan
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/client/meal-plans">
+              <ClipboardList className="h-4 w-4 text-brand" aria-hidden="true" />
+              My Meal Plans
             </Link>
-          </div>
+          </Button>
         </div>
-      </div>
+      </section>
 
-      {/* Main 2-Column Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-4 items-stretch">
-        {/* Left Column: Macros Today + Next Consultation */}
-        <div className="flex flex-col gap-4">
-          {/* Macros Today Card */}
-          <div className="rounded-[28px] border border-border bg-card p-6 flex flex-col justify-between flex-1 shadow-xs">
-            <h2 className="text-[15px] font-bold text-foreground">
-              Macros Today
-            </h2>
-
-            <div className="relative w-[130px] h-[130px] mx-auto my-4 flex items-center justify-center">
+      {/* Main Content Grid */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left: Today's Intake & Macros */}
+        <Card className="flex flex-col justify-between lg:col-span-4">
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Flame className="h-4 w-4 text-brand" aria-hidden="true" />
+                Today&apos;s Nutrition
+              </CardTitle>
+              {goalAchieved ? (
+                <StatusBadge status="completed" label="Goal Met" />
+              ) : null}
+            </div>
+          </CardHeader>
+          <CardContent className="flex flex-1 flex-col justify-between gap-5 pt-2">
+            <div className="relative mx-auto flex h-36 w-36 items-center justify-center">
               <svg
                 viewBox="0 0 100 100"
-                className="w-full h-full -rotate-90"
+                className="h-full w-full -rotate-90"
                 aria-hidden="true"
               >
                 <circle
@@ -316,257 +304,230 @@ export default function ClientDashboardPage() {
                   stroke="var(--progress-track)"
                   strokeWidth="10"
                 />
-                {progressPercentage > 0 && (
+                {progressPercentage > 0 ? (
                   <circle
                     cx="50"
                     cy="50"
                     r="40"
                     fill="none"
-                    stroke="var(--primary)"
+                    stroke="var(--brand)"
                     strokeWidth="10"
                     strokeLinecap="round"
                     strokeDasharray={donutCircumference}
                     strokeDashoffset={donutStrokeDashoffset}
                   />
-                )}
+                ) : null}
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                <span className="text-2xl font-bold text-foreground leading-none">
+                <span className="text-2xl font-bold tabular-nums text-foreground">
                   {todayIntake.toFixed(0)}
                 </span>
-                <span className="text-[11px] font-semibold text-muted-foreground mt-1">
-                  kcal
+                <span className="text-xs text-muted-foreground">
+                  {dailyTarget ? `/ ${dailyTarget.toFixed(0)} kcal` : "kcal"}
                 </span>
               </div>
             </div>
 
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-between text-[13px]">
-                <div className="flex items-center gap-2 font-medium text-muted-foreground">
-                  <span className="w-2 h-2 rounded-full bg-protein inline-block" />
+            <div className="space-y-2.5 border-t border-border pt-4 text-sm">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-muted-foreground">
+                  <span className="h-2.5 w-2.5 rounded-full bg-protein" />
                   Protein
-                </div>
-                <span className="font-bold text-foreground">
-                  {todayMacros.protein.toFixed(0)}g
+                </span>
+                <span className="font-semibold tabular-nums text-foreground">
+                  {todayMacros.protein.toFixed(0)} g
                 </span>
               </div>
-              <div className="flex items-center justify-between text-[13px]">
-                <div className="flex items-center gap-2 font-medium text-muted-foreground">
-                  <span className="w-2 h-2 rounded-full bg-carbs inline-block" />
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-muted-foreground">
+                  <span className="h-2.5 w-2.5 rounded-full bg-carbs" />
                   Carbs
-                </div>
-                <span className="font-bold text-foreground">
-                  {todayMacros.carbs.toFixed(0)}g
+                </span>
+                <span className="font-semibold tabular-nums text-foreground">
+                  {todayMacros.carbs.toFixed(0)} g
                 </span>
               </div>
-              <div className="flex items-center justify-between text-[13px]">
-                <div className="flex items-center gap-2 font-medium text-muted-foreground">
-                  <span className="w-2 h-2 rounded-full bg-fats inline-block" />
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-muted-foreground">
+                  <span className="h-2.5 w-2.5 rounded-full bg-fats" />
                   Fats
-                </div>
-                <span className="font-bold text-foreground">
-                  {todayMacros.fats.toFixed(0)}g
+                </span>
+                <span className="font-semibold tabular-nums text-foreground">
+                  {todayMacros.fats.toFixed(0)} g
                 </span>
               </div>
             </div>
+          </CardContent>
+        </Card>
+
+        {/* Right: 3 Non-Duplicate Stat Cards + 7-Day Progress */}
+        <div className="flex flex-col gap-6 lg:col-span-8">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {/* Active Meal Plan */}
+            <Card className="flex flex-col justify-between">
+              <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Current Plan
+                  </span>
+                  <ClipboardList
+                    className="h-4 w-4 text-brand"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-lg font-bold text-card-foreground">
+                    {getPlanTitle(activePlan)}
+                  </p>
+                  {activePlan ? (
+                    <div className="mt-2 space-y-2">
+                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                        <span>Progress</span>
+                        <span className="font-semibold text-foreground">
+                          {Math.round(activePlan.progress_percent ?? 0)}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-progress-track">
+                        <div
+                          className="h-full rounded-full bg-brand transition-all"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, activePlan.progress_percent ?? 0))}%`,
+                          }}
+                        />
+                      </div>
+                      <Link
+                        href={`/client/meal-plans/${activePlan.id}`}
+                        className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-brand hover:underline"
+                      >
+                        Open Today&apos;s Meals
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  ) : (
+                    <Link
+                      href="/marketplace"
+                      className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline"
+                    >
+                      Browse Marketplace
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Remaining Today */}
+            <Card className="flex flex-col justify-between">
+              <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Remaining Today
+                  </span>
+                  <Target className="h-4 w-4 text-brand" aria-hidden="true" />
+                </div>
+                <div>
+                  <p className="text-2xl font-bold tabular-nums text-card-foreground">
+                    {remainingCalories !== null
+                      ? `${remainingCalories.toFixed(0)} kcal`
+                      : "Not set"}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {dailyTarget !== null
+                      ? `${progressPercentage.toFixed(0)}% of ${dailyTarget.toFixed(0)} kcal target`
+                      : "Set a target in Profile to track remaining intake."}
+                  </p>
+                  {goalAchieved ? (
+                    <p className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-brand">
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Daily goal reached
+                    </p>
+                  ) : null}
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Next Consultation */}
+            <Card className="flex flex-col justify-between">
+              <CardContent className="flex h-full flex-col justify-between gap-4 p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Next Consultation
+                  </span>
+                  <Calendar className="h-4 w-4 text-brand" aria-hidden="true" />
+                </div>
+                <div>
+                  {nextConsultation ? (
+                    <>
+                      <p className="truncate text-base font-bold text-card-foreground">
+                        {formatDate(nextConsultation.appointment_date, {
+                          month: "short",
+                          day: "numeric",
+                        })}
+                        {nextConsultation.start_time
+                          ? ` · ${formatTimeString(nextConsultation.start_time)}`
+                          : ""}
+                      </p>
+                      <p className="mt-1 text-xs font-medium text-muted-foreground">
+                        {nextConsultation.zoom_link
+                          ? "Video link ready"
+                          : "Video link pending"}
+                      </p>
+                      <Link
+                        href="/client/consultations"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline"
+                      >
+                        View Details
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-base font-bold text-card-foreground">
+                        None Scheduled
+                      </p>
+                      <Link
+                        href="/consultations"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline"
+                      >
+                        Book a Consultation
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
           </div>
 
-          {/* Next Consultation Card */}
-          <div className="rounded-[28px] border border-border bg-card p-6 flex flex-col justify-between gap-5 shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-full bg-accent border border-border flex items-center justify-center text-ember shrink-0">
-                <Info className="w-5 h-5" />
-              </div>
-              <span className="text-[15px] font-bold text-foreground">
-                Next Consultation
-              </span>
-            </div>
-
-            <div>
-              {nextConsultation ? (
-                <>
-                  <p className="truncate text-xl font-bold text-foreground">
-                    {new Date(
-                      `${nextConsultation.appointment_date}T00:00`,
-                    ).toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                    })}
-                    {nextConsultation.start_time
-                      ? `, ${nextConsultation.start_time}`
-                      : ""}
-                  </p>
-                  <p
-                    className={`mt-1 mb-3 text-xs font-semibold ${
-                      nextConsultation.zoom_link
-                        ? "text-primary"
-                        : "text-ember"
-                    }`}
-                  >
-                    {nextConsultation.zoom_link
-                      ? "Zoom Link Ready"
-                      : "Pending Link"}
-                  </p>
-                  <Link
-                    href="/client/consultations"
-                    className="inline-flex items-center justify-center rounded-full border border-border bg-transparent hover:bg-accent px-5 py-2.5 text-xs font-bold text-foreground transition-colors"
-                  >
-                    Book now
-                  </Link>
-                </>
-              ) : (
-                <>
-                  <p className="text-xl font-bold text-foreground mb-3">
-                    None Scheduled
-                  </p>
-                  <Link
-                    href="/client/consultations"
-                    className="inline-flex items-center justify-center rounded-full border border-border bg-transparent hover:bg-accent px-5 py-2.5 text-xs font-bold text-foreground transition-colors"
-                  >
-                    Book now
-                  </Link>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: 3 Stat Cards + Weekly Progress */}
-        <div className="flex flex-col gap-4">
-          {/* Top 3 Stat Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Current Plan */}
-            <div className="rounded-[28px] border border-border bg-card p-6 pb-8 relative overflow-hidden flex flex-col justify-between gap-4 shadow-xs">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-full bg-accent border border-border flex items-center justify-center text-ember shrink-0">
-                  <Star className="w-5 h-5" />
-                </div>
-                <span className="text-[15px] font-bold text-foreground">
-                  Current Plan
-                </span>
-              </div>
-
-              <div className="min-w-0">
-                <p className="truncate text-[22px] font-bold text-foreground tracking-tight leading-tight">
-                  {getPlanTitle(activePlan)}
-                </p>
-                <p className="text-xs font-bold text-primary mt-1.5">
-                  {activePlan
-                    ? `${activePlan.progress_percent ?? 0}% Completed`
-                    : "Browse Marketplace"}
-                </p>
-              </div>
-
-              <div className="absolute bottom-4 left-6 right-6 h-1.5 rounded-full bg-progress-track overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-ember transition-all"
-                  style={{
-                    width: `${Math.min(100, Math.max(0, activePlan?.progress_percent ?? 0))}%`,
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Calories Today */}
-            <div className="rounded-[28px] border border-border bg-card p-6 pb-8 relative overflow-hidden flex flex-col justify-between gap-4 shadow-xs">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-full bg-accent border border-border flex items-center justify-center text-primary shrink-0">
-                  <Flame className="w-5 h-5" />
-                </div>
-                <span className="text-[15px] font-bold text-foreground">
-                  Calories Today
-                </span>
-              </div>
-
-              <div>
-                <p className="text-[22px] font-bold text-foreground tracking-tight leading-tight">
-                  {todayIntake.toFixed(0)} kcal
-                </p>
-                {dailyTarget ? (
-                  <p className="text-xs font-medium text-muted-foreground mt-1.5">
-                    {progressPercentage.toFixed(0)}%
-                  </p>
-                ) : (
-                  <p className="text-xs font-medium text-muted-foreground mt-1.5">
-                    Set a daily target to track progress.
-                  </p>
-                )}
-                {goalAchieved && (
-                  <p className="mt-1 flex items-center gap-1 text-xs font-medium text-primary">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Goal achieved
-                  </p>
-                )}
-              </div>
-
-              <div className="absolute bottom-4 left-6 right-6 h-1.5 rounded-full bg-progress-track overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-primary transition-all"
-                  style={{ width: `${progressPercentage}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Remaining */}
-            <div className="rounded-[28px] border border-border bg-card p-6 flex flex-col justify-between gap-4 shadow-xs">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-full bg-accent border border-border flex items-center justify-center text-protein shrink-0">
-                  <Target className="w-5 h-5" />
-                </div>
-                <span className="text-[15px] font-bold text-foreground">
-                  Remaining
-                </span>
-              </div>
-
-              <div>
-                <p className="text-[22px] font-bold text-foreground tracking-tight leading-tight">
-                  {remainingCalories !== null
-                    ? `${remainingCalories.toFixed(0)} kcal`
-                    : "Target not set"}
-                </p>
-                <p className="text-xs font-medium text-muted-foreground mt-1.5">
-                  {dailyTarget !== null
-                    ? `Daily goal: ${dailyTarget.toFixed(0)} kcal`
-                    : "Add your daily targets in your profile."}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Weekly Progress: Intake vs Target */}
-          <div className="rounded-[28px] border border-border bg-card p-6 md:p-7 flex-1 flex flex-col justify-between shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-              <span className="inline-flex items-center rounded-full bg-accent border border-border px-4 py-2 text-[13px] font-bold text-foreground">
-                Weekly Progress: Intake vs Target
-              </span>
-              <div className="flex items-center gap-4 text-xs font-medium text-muted-foreground">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-[3px] bg-primary inline-block" />
+          {/* 7-Day Calorie Progress */}
+          <Card className="flex-1">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-4">
+              <CardTitle className="text-base">
+                7-Day Calorie Intake vs Target
+              </CardTitle>
+              <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-brand" />
                   Intake
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-0.5 bg-ember inline-block" />
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="h-0.5 w-3 bg-ember" />
                   Target
-                </div>
+                </span>
               </div>
-            </div>
-
-            <div className="flex flex-col gap-3">
-              {/* Scale Header */}
-              <div className="grid grid-cols-[44px_1fr_92px] gap-4 mb-1">
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid grid-cols-[40px_1fr_84px] gap-3 text-[11px] font-medium text-muted-foreground">
                 <div />
-                <div className="flex justify-between text-[11px] font-medium text-muted-foreground px-0.5">
+                <div className="flex justify-between">
                   <span>0</span>
-                  <span>{Math.round(chartScaleMax * 0.25)}</span>
                   <span>{Math.round(chartScaleMax * 0.5)}</span>
-                  <span>{Math.round(chartScaleMax * 0.75)}</span>
-                  <span>{chartScaleMax}</span>
+                  <span>{chartScaleMax} kcal</span>
                 </div>
                 <div />
               </div>
 
-              {/* 7 Day Horizontal Bars */}
-              <div className="flex flex-col gap-3.5">
+              <div className="space-y-3">
                 {chartData.map((point) => {
                   const barPct = Math.min(
                     100,
@@ -580,38 +541,38 @@ export default function ClientDashboardPage() {
                   return (
                     <div
                       key={point.date}
-                      className="grid grid-cols-[44px_1fr_92px] items-center gap-4"
+                      className="grid grid-cols-[40px_1fr_84px] items-center gap-3"
                     >
                       <span className="text-xs font-semibold text-foreground">
                         {point.name}
                       </span>
-                      <div className="relative h-3 rounded-full bg-progress-track flex items-center">
+                      <div className="relative flex h-2.5 items-center rounded-full bg-progress-track">
                         <div
-                          className="h-full rounded-full bg-primary transition-all"
+                          className="h-full rounded-full bg-brand transition-all"
                           style={{ width: `${barPct}%` }}
                         />
                         <div
-                          className="absolute -top-1.5 -bottom-1.5 w-0 border-l-2 border-dashed border-ember z-10"
+                          className="absolute -top-1 -bottom-1 z-10 w-0 border-l-2 border-dashed border-ember"
                           style={{ left: `${targetMarkerPercent}%` }}
                           title={
                             dailyTarget
                               ? `Target: ${dailyTarget.toFixed(0)} kcal`
-                              : "Target: 2000 kcal"
+                              : "Reference target: 2000 kcal"
                           }
                         />
                       </div>
-                      <span className="text-[11px] font-medium text-muted-foreground text-right tabular-nums">
-                        {point.intake.toFixed(0)} ({pctOfTarget}%)
+                      <span className="text-right text-xs tabular-nums text-muted-foreground">
+                        {point.intake.toFixed(0)}
+                        {dailyTarget ? ` (${pctOfTarget}%)` : ""}
                       </span>
                     </div>
                   );
                 })}
               </div>
-            </div>
-          </div>
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>
   );
 }
-

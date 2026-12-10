@@ -16,7 +16,10 @@ import {
   getAICalorieOverlayUrl,
   submitAICaloriePhoto,
 } from "@/lib/client/service";
-import { getAiErrorMessage, shouldSuggestManualLogging } from "@/lib/client/aiErrors";
+import {
+  getAiErrorMessage,
+  shouldSuggestManualLogging,
+} from "@/lib/client/aiErrors";
 
 export type AIJobUIStatus =
   | "idle"
@@ -29,8 +32,8 @@ export type AIJobUIStatus =
   | "timed_out";
 
 export interface UseAICalorieTrackerOptions {
-  maxAgeMs?: number; // default 200,000 ms (200s - server expires at 180s, client backstop at 200s)
-  defaultPollIntervalMs?: number; // default 1,500 ms
+  maxAgeMs?: number;
+  defaultPollIntervalMs?: number;
   onSuccess?: (result: AICalorieConfirmResult) => void;
   onError?: (errorMsg: string, code?: string) => void;
 }
@@ -75,6 +78,20 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
   const [suggestManual, setSuggestManual] = useState<boolean>(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [overlayUrl, setOverlayUrl] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState<boolean>(false);
+
+  // Stabilize callback references so parent re-renders never abort or re-mount polling
+  const onSuccessRef = useRef(onSuccess);
+  const onErrorRef = useRef(onError);
+  const previewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    onSuccessRef.current = onSuccess;
+  }, [onSuccess]);
+
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const elapsedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -99,8 +116,9 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
     }
     setUiStatus("idle");
     setJob(null);
@@ -116,7 +134,7 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
     setPreviewUrl(null);
     setOverlayUrl(null);
     startTimeRef.current = null;
-  }, [clearTimers, defaultPollIntervalMs, previewUrl]);
+  }, [clearTimers, defaultPollIntervalMs]);
 
   const handleTerminalFailure = useCallback(
     (code?: string, rawMsg?: string) => {
@@ -126,24 +144,26 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
       setErrorCode(code ?? "UNKNOWN_ERROR");
       setErrorMessage(mappedMsg);
       setSuggestManual(shouldSuggestManualLogging(code));
-      onError?.(mappedMsg, code);
+      onErrorRef.current?.(mappedMsg, code);
     },
-    [clearTimers, onError],
+    [clearTimers],
   );
 
   const pollJobStatus = useCallback(
     async (targetLogId: number) => {
       if (!isMountedRef.current) return;
 
-      // Check client deadline
-      if (startTimeRef.current && Date.now() - startTimeRef.current > maxAgeMs) {
+      if (
+        startTimeRef.current &&
+        Date.now() - startTimeRef.current > maxAgeMs
+      ) {
         clearTimers();
         setUiStatus("timed_out");
         const timeoutMsg = getAiErrorMessage("AI_INFERENCE_TIMEOUT");
         setErrorCode("AI_INFERENCE_TIMEOUT");
         setErrorMessage(timeoutMsg);
         setSuggestManual(true);
-        onError?.(timeoutMsg, "AI_INFERENCE_TIMEOUT");
+        onErrorRef.current?.(timeoutMsg, "AI_INFERENCE_TIMEOUT");
         return;
       }
 
@@ -188,21 +208,19 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
           );
         } else if (statusRes.status === "failed") {
           handleTerminalFailure(statusRes.error_code, statusRes.error_message);
-        } else if (statusRes.status === "cancelled") {
-          clearTimers();
-          setUiStatus("idle");
-        } else if (statusRes.status === "discarded") {
+        } else if (
+          statusRes.status === "cancelled" ||
+          statusRes.status === "discarded"
+        ) {
           clearTimers();
           setUiStatus("idle");
         } else {
-          // Unexpected terminal or intermediate state
           pollTimerRef.current = setTimeout(() => {
             void pollJobStatus(targetLogId);
           }, nextInterval);
         }
       } catch (pollErr: unknown) {
         if (!isMountedRef.current) return;
-        // On transient network errors while polling, retry after interval unless aborted
         if (isAxiosError(pollErr) && pollErr.name === "CanceledError") {
           return;
         }
@@ -212,11 +230,15 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
         }, defaultPollIntervalMs);
       }
     },
-    [clearTimers, defaultPollIntervalMs, handleTerminalFailure, maxAgeMs, onError],
+    [clearTimers, defaultPollIntervalMs, handleTerminalFailure, maxAgeMs],
   );
 
   const startPolling = useCallback(
-    (targetLogId: number, initialEtaSeconds = 6, initialPollIntervalMs = defaultPollIntervalMs) => {
+    (
+      targetLogId: number,
+      initialEtaSeconds = 6,
+      initialPollIntervalMs = defaultPollIntervalMs,
+    ) => {
       clearTimers();
       setLogId(targetLogId);
       setEtaSeconds(initialEtaSeconds);
@@ -224,13 +246,14 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
         startTimeRef.current = Date.now();
       }
 
-      // Elapsed seconds counter
       setElapsedSeconds(0);
       setQueueDelayWarning(false);
       elapsedTimerRef.current = setInterval(() => {
         if (!isMountedRef.current) return;
         if (startTimeRef.current) {
-          const elapsed = Math.floor((Date.now() - startTimeRef.current) / 1000);
+          const elapsed = Math.floor(
+            (Date.now() - startTimeRef.current) / 1000,
+          );
           setElapsedSeconds(elapsed);
           if (elapsed > 15) {
             setQueueDelayWarning(true);
@@ -246,7 +269,7 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
     [clearTimers, defaultPollIntervalMs, pollJobStatus],
   );
 
-  // Resume active job on mount
+  // Resume active job strictly on mount
   useEffect(() => {
     isMountedRef.current = true;
 
@@ -269,7 +292,11 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
             setPollAfterMs(active.poll_after_ms);
           }
           setUiStatus(active.status as AIJobUIStatus);
-          startPolling(active.log_id, active.eta_seconds ?? 6, active.poll_after_ms ?? defaultPollIntervalMs);
+          startPolling(
+            active.log_id,
+            active.eta_seconds ?? 6,
+            active.poll_after_ms ?? defaultPollIntervalMs,
+          );
         } else if (active.status === "pending_user_review") {
           setJob(active);
           setLogId(active.log_id);
@@ -294,14 +321,20 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
       }
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
     };
   }, [clearTimers, defaultPollIntervalMs, startPolling]);
 
   const submitPhoto = useCallback(
     async (file: File, selectedMealType: MealType) => {
-      // 1. Validation
       if (!file) {
-        handleTerminalFailure("IMAGE_REQUIRED", "Please select a meal photo to analyze.");
+        handleTerminalFailure(
+          "IMAGE_REQUIRED",
+          "Please select a meal photo to analyze.",
+        );
         return;
       }
       if (file.size > 10 * 1024 * 1024) {
@@ -318,14 +351,13 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
       setSuggestManual(false);
       setMealType(selectedMealType);
 
-      // Create preview
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
       }
       const newPreview = URL.createObjectURL(file);
+      previewUrlRef.current = newPreview;
       setPreviewUrl(newPreview);
 
-      // 2. Client-side compression
       setUiStatus("compressing");
       let uploadFile: File = file;
       try {
@@ -336,12 +368,14 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
           fileType: "image/jpeg",
         });
       } catch (compErr) {
-        console.warn("Client compression skipped/failed, using original file:", compErr);
+        console.warn(
+          "Client compression skipped/failed, using original file:",
+          compErr,
+        );
       }
 
       if (!isMountedRef.current) return;
 
-      // 3. HTTP Submit
       setUiStatus("uploading");
       abortControllerRef.current = new AbortController();
 
@@ -370,9 +404,12 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
 
         if (response.status === "queued" || response.status === "processing") {
           setUiStatus(response.status as AIJobUIStatus);
-          startPolling(response.log_id, response.eta_seconds ?? 6, response.poll_after_ms ?? defaultPollIntervalMs);
+          startPolling(
+            response.log_id,
+            response.eta_seconds ?? 6,
+            response.poll_after_ms ?? defaultPollIntervalMs,
+          );
         } else if (response.status === "pending_user_review") {
-          // Backward compatibility / rollback inline mode response
           setUiStatus("review");
           setOverlayUrl(
             response.overlay_url
@@ -386,9 +423,11 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
         if (!isMountedRef.current) return;
 
         if (isAxiosError(err)) {
-          // Handle 409 Conflict: In-flight job already exists -> recover by polling active_job_id
           if (err.response?.status === 409) {
-            const errData = err.response.data as { active_job_id?: number; code?: string };
+            const errData = err.response.data as {
+              active_job_id?: number;
+              code?: string;
+            };
             if (errData?.active_job_id) {
               setUiStatus("queued");
               startPolling(errData.active_job_id, 6);
@@ -402,10 +441,13 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
           return;
         }
 
-        handleTerminalFailure(undefined, "Failed to submit photo for analysis.");
+        handleTerminalFailure(
+          undefined,
+          "Failed to submit photo for analysis.",
+        );
       }
     },
-    [clearTimers, defaultPollIntervalMs, handleTerminalFailure, previewUrl, startPolling],
+    [clearTimers, defaultPollIntervalMs, handleTerminalFailure, startPolling],
   );
 
   const cancelJob = useCallback(async () => {
@@ -413,12 +455,18 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
       reset();
       return;
     }
+    setIsCancelling(true);
     try {
       await cancelAICalorieJob(logId);
+      reset();
     } catch (err) {
       console.warn("Cancel job request error:", err);
-    } finally {
+      onErrorRef.current?.(
+        "Could not cancel the queued analysis. Please try again.",
+      );
       reset();
+    } finally {
+      if (isMountedRef.current) setIsCancelling(false);
     }
   }, [logId, reset]);
 
@@ -427,13 +475,8 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
       reset();
       return;
     }
-    try {
-      await discardAICalorieJob(logId);
-    } catch (err) {
-      console.warn("Discard job request error:", err);
-    } finally {
-      reset();
-    }
+    await discardAICalorieJob(logId);
+    reset();
   }, [logId, reset]);
 
   const confirmJob = useCallback(
@@ -454,11 +497,11 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
       };
 
       const result = await confirmAICalorieLog(logId, payload);
-      onSuccess?.(result);
+      onSuccessRef.current?.(result);
       reset();
       return result;
     },
-    [logId, mealType, onSuccess, reset],
+    [logId, mealType, reset],
   );
 
   return {
@@ -477,6 +520,7 @@ export function useAICalorieTracker(options: UseAICalorieTrackerOptions = {}) {
     suggestManual,
     previewUrl,
     overlayUrl,
+    isCancelling,
     isSubmitting: uiStatus === "compressing" || uiStatus === "uploading",
     isPolling: uiStatus === "queued" || uiStatus === "processing",
     submitPhoto,

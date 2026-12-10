@@ -1,37 +1,46 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
+import {
+  BookOpen,
+  CheckCheck,
+  CheckCircle,
+  ChevronLeft,
+  ChevronRight,
+  PartyPopper,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Loader2,
-  CheckCircle,
-  ChevronRight,
-  BookOpen,
-  AlertCircle,
-  ChevronLeft,
-  PartyPopper,
-} from "lucide-react";
-import Link from "next/link";
-import { toast } from "sonner";
-import {
-  getMealPlanDayContent,
-  advanceMealPlanDay,
-  MealPlanDayContent,
-  getClientUserPlan,
-  ClientUserPlan,
-} from "@/lib/client";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   Dialog,
   DialogContent,
-  DialogHeader,
-  DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogHeader,
+  DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  advanceMealPlanDay,
+  ClientUserPlan,
+  getClientUserPlan,
+  getMealPlanDayContent,
+  MealPlanDayContent,
+} from "@/lib/client";
+import { getUserFacingErrorMessage } from "@/lib/api";
+
+interface MealItemData {
+  name?: string;
+  calories?: number;
+  ingredients?: Array<{ name: string; amount: string | number; unit: string }>;
+  notes?: string;
+}
 
 interface CheckedMeals {
   breakfast: boolean;
@@ -44,34 +53,143 @@ function getMealCheckKey(planId: string | string[], dayIndex: number): string {
   return `meal_check_${planId}_day${dayIndex}`;
 }
 
-function loadCheckedMeals(planId: string | string[], dayIndex: number, snackCount: number): CheckedMeals {
+function normalizeSnacks(rawSnacks: unknown): MealItemData[] {
+  if (!rawSnacks) return [];
+  if (Array.isArray(rawSnacks)) {
+    return rawSnacks.filter((s): s is MealItemData => Boolean(s && typeof s === "object"));
+  }
+  if (typeof rawSnacks === "object") {
+    const obj = rawSnacks as MealItemData;
+    if (obj.name || obj.calories || (obj.ingredients && obj.ingredients.length > 0)) {
+      return [obj];
+    }
+  }
+  return [];
+}
+
+function loadCheckedMeals(
+  planId: string | string[],
+  dayIndex: number,
+  snackCount: number,
+): CheckedMeals {
   try {
     const stored = localStorage.getItem(getMealCheckKey(planId, dayIndex));
     if (stored) {
       const parsed = JSON.parse(stored) as CheckedMeals;
-      // Ensure snacks array matches current snack count
       const snacks = Array.isArray(parsed.snacks)
-        ? parsed.snacks.slice(0, snackCount).concat(new Array(Math.max(0, snackCount - parsed.snacks.length)).fill(false))
+        ? parsed.snacks
+            .slice(0, snackCount)
+            .concat(
+              new Array(Math.max(0, snackCount - parsed.snacks.length)).fill(
+                false,
+              ),
+            )
         : new Array(snackCount).fill(false);
       return {
-        breakfast: !!parsed.breakfast,
-        lunch: !!parsed.lunch,
-        dinner: !!parsed.dinner,
+        breakfast: Boolean(parsed.breakfast),
+        lunch: Boolean(parsed.lunch),
+        dinner: Boolean(parsed.dinner),
         snacks,
       };
     }
   } catch {
-    // localStorage unavailable or corrupt — fall through
+    // Ignore localStorage parse/access issues
   }
-  return { breakfast: false, lunch: false, dinner: false, snacks: new Array(snackCount).fill(false) };
+  return {
+    breakfast: false,
+    lunch: false,
+    dinner: false,
+    snacks: new Array(snackCount).fill(false),
+  };
 }
 
-function saveCheckedMeals(planId: string | string[], dayIndex: number, checked: CheckedMeals): void {
+function saveCheckedMeals(
+  planId: string | string[],
+  dayIndex: number,
+  checked: CheckedMeals,
+): void {
   try {
-    localStorage.setItem(getMealCheckKey(planId, dayIndex), JSON.stringify(checked));
+    localStorage.setItem(
+      getMealCheckKey(planId, dayIndex),
+      JSON.stringify(checked),
+    );
   } catch {
-    // localStorage full or unavailable — silently ignore
+    // Ignore storage quota errors
   }
+}
+
+function MealPlanMealCard({
+  id,
+  slotLabel,
+  meal,
+  checked,
+  onCheckedChange,
+}: {
+  id: string;
+  slotLabel: string;
+  meal?: MealItemData | null;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <Card
+      className={`transition-colors ${
+        checked ? "border-brand/40 bg-muted/40" : ""
+      }`}
+    >
+      <CardHeader className="border-b border-border p-0">
+        <label
+          htmlFor={id}
+          className="flex cursor-pointer items-center justify-between gap-3 px-5 py-3.5 hover:bg-accent/40 transition-colors"
+        >
+          <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            {slotLabel}
+          </CardTitle>
+          <Checkbox
+            id={id}
+            checked={checked}
+            onCheckedChange={(val) => onCheckedChange(Boolean(val))}
+          />
+        </label>
+      </CardHeader>
+      <CardContent className={`space-y-3 pt-4 ${checked ? "opacity-65" : ""}`}>
+        <h3
+          className={`text-base font-bold ${
+            checked ? "text-muted-foreground line-through" : "text-foreground"
+          }`}
+        >
+          {meal?.name || `${slotLabel} not specified`}
+        </h3>
+
+        {meal?.calories !== undefined ? (
+          <span className="inline-block rounded-md bg-brand/10 px-2.5 py-0.5 text-xs font-semibold text-brand">
+            {meal.calories} kcal
+          </span>
+        ) : null}
+
+        {meal?.ingredients && meal.ingredients.length > 0 ? (
+          <div className="border-t border-border pt-2.5 text-xs text-muted-foreground">
+            <p className="mb-1.5 font-semibold uppercase tracking-wider text-foreground/80">
+              Ingredients
+            </p>
+            <ul className="space-y-1">
+              {meal.ingredients.map((ing, idx) => (
+                <li key={`${ing.name}-${idx}`}>
+                  {ing.amount} {ing.unit} {ing.name}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        {meal?.notes ? (
+          <p className="border-t border-border pt-2.5 text-xs italic text-muted-foreground">
+            &ldquo;{meal.notes}&rdquo;
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
 }
 
 export default function MealPlanDetailPage() {
@@ -83,21 +201,22 @@ export default function MealPlanDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [advancing, setAdvancing] = useState(false);
+  const [confirmAdvanceOpen, setConfirmAdvanceOpen] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
   const [isFullyCompleted, setIsFullyCompleted] = useState(false);
   const [checkedMeals, setCheckedMeals] = useState<CheckedMeals>({
     breakfast: false,
     lunch: false,
     dinner: false,
-    snacks: [false],
+    snacks: [],
   });
 
   const fetchContent = useCallback(
-    async (dayIdx?: number, retryCount = 0) => {
+    async (dayIdx?: number) => {
+      if (!id) return;
+      setLoading(true);
+      setError(null);
       try {
-        setLoading(true);
-        setError(null);
-
         if (dayIdx === undefined) {
           try {
             const detail = await getClientUserPlan(Number(id));
@@ -114,79 +233,92 @@ export default function MealPlanDetailPage() {
           setViewingDayIndex(data.day_index);
         }
 
-        const rawSnacks = (data as any)?.snacks;
-        const snackCount = Array.isArray(rawSnacks)
-          ? rawSnacks.length
-          : (rawSnacks && rawSnacks.name ? 1 : 0);
-
+        const snacksList = normalizeSnacks(
+          (data as unknown as { snacks?: unknown })?.snacks,
+        );
         const effectiveDayIndex = dayIdx ?? data.day_index;
-        setCheckedMeals(loadCheckedMeals(id!, effectiveDayIndex, snackCount));
+        setCheckedMeals(loadCheckedMeals(id, effectiveDayIndex, snacksList.length));
       } catch (err) {
-        if (retryCount < 1) {
-          console.warn("Failed to fetch plan content, retrying...");
-          setTimeout(() => fetchContent(dayIdx, retryCount + 1), 1500);
-        } else {
-          console.error("Failed to fetch plan content after retry", err);
-          setError("Failed to load your meal plan. Please try again later.");
-        }
+        console.error("Failed to fetch plan content", err);
+        setError(
+          getUserFacingErrorMessage(
+            err,
+            "Failed to load your meal plan day. Please try again.",
+          ),
+        );
       } finally {
-        if (retryCount === 1 || !error) setLoading(false);
+        setLoading(false);
       }
     },
-    [id, error],
+    [id],
   );
 
   useEffect(() => {
-    if (id) {
-      fetchContent();
-    }
-  }, [id, fetchContent]);
+    void fetchContent();
+  }, [fetchContent]);
+
+  const snacksList = normalizeSnacks(
+    (content as unknown as { snacks?: unknown })?.snacks,
+  );
 
   const handleAdvance = async () => {
     if (!id) return;
 
-    // Local completion if plan is already 'completed' on backend (we are on the last day)
-    if (planDetail?.status === 'completed') {
+    if (planDetail?.status === "completed") {
       setIsFullyCompleted(true);
       setShowCelebration(true);
+      setConfirmAdvanceOpen(false);
       return;
     }
 
     setAdvancing(true);
     try {
       const res = await advanceMealPlanDay(Number(id));
-      
-      // If the API returns error, assume it's already completed and handle locally
-      if (res.status === 'error') {
-        setIsFullyCompleted(true);
-        setShowCelebration(true);
-        setPlanDetail(prev => prev ? { ...prev, status: 'completed' } : null);
+      if (res.status === "error") {
+        toast.error(
+          res.message || "Could not advance this day. Please try again.",
+        );
         return;
       }
 
-      // If res.status is 'completed', the backend has advanced us to the last day!
-      // We do NOT show celebration yet, we let them see the last day first.
-      const newIndex = res.current_day_index ?? res.day_index ?? (currentDayIndex + 1);
+      const newIndex =
+        res.current_day_index ?? res.day_index ?? currentDayIndex + 1;
+      const reachedEnd =
+        res.status === "completed" &&
+        (planDetail?.plan_duration
+          ? currentDayIndex >= planDetail.plan_duration - 1
+          : newIndex === currentDayIndex);
+
       setCurrentDayIndex(newIndex);
       setViewingDayIndex(newIndex);
-      setPlanDetail(prev => prev ? {
-        ...prev,
-        current_day_index: newIndex,
-        progress_percent: res.progress_percent ?? prev.progress_percent,
-        status: res.status === 'completed' ? 'completed' : prev.status
-      } : null);
+      setPlanDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              current_day_index: newIndex,
+              progress_percent: res.progress_percent ?? prev.progress_percent,
+              status: res.status === "completed" ? "completed" : prev.status,
+            }
+          : null,
+      );
 
-      await fetchContent(newIndex);
-    } catch (error: any) {
-      console.error("Failed to advance", error);
-      const resData = error.response?.data;
-      if (resData && (resData.status === 'error' || error.response?.status === 400 || error.response?.status === 404)) {
+      setConfirmAdvanceOpen(false);
+
+      if (reachedEnd) {
         setIsFullyCompleted(true);
         setShowCelebration(true);
-        setPlanDetail(prev => prev ? { ...prev, status: 'completed' } : null);
-        return;
+      } else {
+        toast.success(`Advanced to Day ${newIndex + 1}!`);
+        await fetchContent(newIndex);
       }
-      toast.error("We couldn't advance to the next day. Please try again.");
+    } catch (err) {
+      console.error("Failed to advance", err);
+      toast.error(
+        getUserFacingErrorMessage(
+          err,
+          "We couldn't advance to the next day. Please try again.",
+        ),
+      );
     } finally {
       setAdvancing(false);
     }
@@ -198,43 +330,42 @@ export default function MealPlanDetailPage() {
       direction === "next" ? viewingDayIndex + 1 : viewingDayIndex - 1;
     if (nextIdx < 0) return;
     setViewingDayIndex(nextIdx);
-    fetchContent(nextIdx);
+    void fetchContent(nextIdx);
   };
 
-  const handleSnackChange = (index: number, checked: boolean) => {
-    setCheckedMeals((prev) => {
-      const newSnacks = [...prev.snacks];
-      newSnacks[index] = checked;
-      const updated = { ...prev, snacks: newSnacks };
-      if (viewingDayIndex !== null) saveCheckedMeals(id!, viewingDayIndex, updated);
-      return updated;
-    });
+  const updateChecked = (next: CheckedMeals) => {
+    setCheckedMeals(next);
+    if (id && viewingDayIndex !== null) {
+      saveCheckedMeals(id, viewingDayIndex, next);
+    }
   };
 
   const handleMealChange = (
     meal: "breakfast" | "lunch" | "dinner",
     checked: boolean,
   ) => {
-    setCheckedMeals((prev) => {
-      const updated = { ...prev, [meal]: checked };
-      if (viewingDayIndex !== null) saveCheckedMeals(id!, viewingDayIndex, updated);
-      return updated;
+    updateChecked({ ...checkedMeals, [meal]: checked });
+  };
+
+  const handleSnackChange = (index: number, checked: boolean) => {
+    const nextSnacks = [...checkedMeals.snacks];
+    nextSnacks[index] = checked;
+    updateChecked({ ...checkedMeals, snacks: nextSnacks });
+  };
+
+  const handleCheckAll = () => {
+    updateChecked({
+      breakfast: true,
+      lunch: true,
+      dinner: true,
+      snacks: new Array(snacksList.length).fill(true),
     });
   };
 
-  const rawSnacks = (content as any)?.snacks;
-  const hasSnacks = Boolean(
-    rawSnacks &&
-      (Array.isArray(rawSnacks)
-        ? rawSnacks.length > 0
-        : Boolean(rawSnacks.name || rawSnacks.calories)),
-  );
   const snacksComplete =
-    !hasSnacks ||
-    (Array.isArray(rawSnacks)
-      ? checkedMeals.snacks.length === rawSnacks.length &&
-        checkedMeals.snacks.every(Boolean)
-      : Boolean(checkedMeals.snacks[0]));
+    snacksList.length === 0 ||
+    (checkedMeals.snacks.length === snacksList.length &&
+      checkedMeals.snacks.every(Boolean));
 
   const isAllComplete =
     Boolean(content) &&
@@ -244,358 +375,202 @@ export default function MealPlanDetailPage() {
     snacksComplete;
 
   const isViewingCurrentDay = viewingDayIndex === currentDayIndex;
+  const planTitle =
+    planDetail?.plan_title ?? planDetail?.plan?.title ?? `Plan #${id}`;
 
   if (loading) {
     return (
-      <div className="max-w-4xl mx-auto space-y-6">
-        <Skeleton className="h-4 w-48 mb-4 bg-secondary" />
-        <div className="flex justify-between items-end mb-6">
-          <div className="space-y-2">
-            <Skeleton className="h-10 w-32 bg-secondary" />
-            <Skeleton className="h-4 w-64 bg-secondary" />
-          </div>
-          <Skeleton className="h-10 w-40 bg-secondary" />
-        </div>
-        <Skeleton className="h-24 w-full bg-secondary" />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
-          <Skeleton className="h-40 w-full bg-secondary" />
-          <Skeleton className="h-40 w-full bg-secondary" />
-          <Skeleton className="h-40 w-full bg-secondary" />
+      <div className="space-y-6">
+        <Skeleton className="h-6 w-48" />
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-24 w-full rounded-xl" />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-48 w-full rounded-xl" />
+          ))}
         </div>
       </div>
     );
   }
 
-  if (error) {
+  if (error || !content) {
     return (
-      <div className="max-w-4xl mx-auto mt-10">
-        <Card className="border-destructive/30 bg-destructive/5 shadow-sm">
-          <CardContent className="flex flex-col items-center justify-center p-10 text-center space-y-4">
-            <AlertCircle className="w-12 h-12 text-destructive" />
-            <div className="space-y-2">
-              <h2 className="text-xl font-bold text-destructive">
-                Oops, something went wrong
-              </h2>
-              <p className="text-destructive/80">{error}</p>
-            </div>
-            <Button
-              onClick={() => fetchContent()}
-              variant="outline"
-              className="mt-4 border-destructive/30 text-destructive hover:bg-destructive/10"
-            >
-              Try Again
-            </Button>
-          </CardContent>
-        </Card>
+      <div className="mx-auto max-w-2xl py-10">
+        <ErrorState
+          title="Could not load meal plan day"
+          message={error || "Day content is unavailable."}
+          onRetry={() => void fetchContent(viewingDayIndex ?? undefined)}
+        />
       </div>
     );
   }
-
-  if (!content) return null;
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground mb-4">
-        <Link href="/client/meal-plans" className="hover:text-foreground">
-          Meal Plans
-        </Link>
-        <ChevronRight className="w-4 h-4" />
-        <span className="text-foreground">Plan #{id as string}</span>
-      </div>
+    <div className="space-y-6 pb-12">
+      <PageHeader
+        title={`Day ${(viewingDayIndex ?? 0) + 1}${planDetail?.plan_duration ? ` of ${planDetail.plan_duration}` : ""}`}
+        description={
+          isViewingCurrentDay
+            ? "Check off each meal as you complete today's schedule."
+            : "Viewing another day in your schedule."
+        }
+        breadcrumbs={[
+          { label: "Meal Plans", href: "/client/meal-plans" },
+          { label: planTitle },
+        ]}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                aria-label="Previous day"
+                onClick={() => handleNavigate("prev")}
+                disabled={viewingDayIndex === 0 || loading || isFullyCompleted}
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                aria-label="Next day"
+                onClick={() => handleNavigate("next")}
+                disabled={
+                  loading ||
+                  isFullyCompleted ||
+                  (viewingDayIndex !== null && planDetail?.plan_duration
+                    ? viewingDayIndex >= planDetail.plan_duration - 1
+                    : false)
+                }
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </div>
 
-      <div className="flex flex-col md:flex-row justify-between md:items-end gap-4">
-        <div className="space-y-4">
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => handleNavigate("prev")}
-              disabled={viewingDayIndex === 0 || loading || isFullyCompleted}
-              className="rounded-full"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <h1 className="text-3xl font-bold tracking-tight text-foreground">
-              Day {(viewingDayIndex ?? 0) + 1}
-            </h1>
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => handleNavigate("next")}
-              disabled={
-                loading ||
-                isFullyCompleted ||
-                (viewingDayIndex !== null && planDetail?.plan_duration
-                  ? viewingDayIndex >= planDetail.plan_duration - 1
-                  : false)
-              }
-              className="rounded-full"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
+            {!isAllComplete ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCheckAll}
+              >
+                <CheckCheck className="h-4 w-4" aria-hidden="true" />
+                Check All Meals
+              </Button>
+            ) : null}
+
+            {isViewingCurrentDay && !isFullyCompleted ? (
+              <Button
+                type="button"
+                onClick={() => setConfirmAdvanceOpen(true)}
+                disabled={!isAllComplete || advancing}
+                isLoading={advancing}
+              >
+                <CheckCircle className="h-4 w-4" aria-hidden="true" />
+                Mark Day Complete
+              </Button>
+            ) : null}
           </div>
-          <p className="text-muted-foreground mt-1">
-            {isViewingCurrentDay
-              ? "Today's customized nutritional guide."
-              : "Viewing a different day's plan."}
-          </p>
-        </div>
+        }
+      />
 
-        {isViewingCurrentDay && !isFullyCompleted && (
-          <Button
-            onClick={handleAdvance}
-            disabled={!isAllComplete || advancing}
-            className={`shadow-lg h-12 px-6 rounded-xl transition-all ${isAllComplete ? "bg-primary hover:scale-105" : "bg-secondary text-muted-foreground hover:bg-secondary border-none cursor-not-allowed opacity-50"}`}
-          >
-            {advancing ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              <CheckCircle className="w-4 h-4 mr-2" />
-            )}
-            Mark Day Complete
-          </Button>
-        )}
-      </div>
-
-      {content.instructions && (
-        <Card className="bg-accent border-accent shadow-sm">
-          <CardContent className="p-4 flex gap-4 items-start">
-            <BookOpen className="w-6 h-6 text-primary shrink-0 mt-1" />
+      {content.instructions ? (
+        <Card className="border-brand/25 bg-brand/5 shadow-xs">
+          <CardContent className="flex items-start gap-3.5 p-5">
+            <BookOpen
+              className="mt-0.5 h-5 w-5 shrink-0 text-brand"
+              aria-hidden="true"
+            />
             <div>
-              <h3 className="font-semibold text-primary mb-1">
+              <h2 className="text-sm font-bold text-foreground">
                 Nutritionist Notes
-              </h3>
-              <p className="text-accent-foreground text-sm leading-relaxed">
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                 {content.instructions}
               </p>
             </div>
           </CardContent>
         </Card>
-      )}
+      ) : null}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 pt-4">
-        {/* Breakfast */}
-        <Card
-          className={`transition-all duration-200 shadow-sm ${checkedMeals.breakfast ? "bg-muted/50 border-primary/30" : ""}`}
-        >
-          <CardHeader className="pb-3 border-b border-border flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
-              Breakfast
-            </CardTitle>
-            <Checkbox
-              checked={checkedMeals.breakfast}
-              onCheckedChange={(c) =>
-                handleMealChange("breakfast", c as boolean)
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <MealPlanMealCard
+          id="meal-check-breakfast"
+          slotLabel="Breakfast"
+          meal={content.breakfast}
+          checked={checkedMeals.breakfast}
+          onCheckedChange={(val) => handleMealChange("breakfast", val)}
+        />
+        <MealPlanMealCard
+          id="meal-check-lunch"
+          slotLabel="Lunch"
+          meal={content.lunch}
+          checked={checkedMeals.lunch}
+          onCheckedChange={(val) => handleMealChange("lunch", val)}
+        />
+        <MealPlanMealCard
+          id="meal-check-dinner"
+          slotLabel="Dinner"
+          meal={content.dinner}
+          checked={checkedMeals.dinner}
+          onCheckedChange={(val) => handleMealChange("dinner", val)}
+        />
+        {snacksList.length > 0 ? (
+          snacksList.map((snack, idx) => (
+            <MealPlanMealCard
+              key={`snack-${idx}`}
+              id={`meal-check-snack-${idx}`}
+              slotLabel={
+                snacksList.length > 1 ? `Snack ${idx + 1}` : "Snacks"
               }
-              className={
-                checkedMeals.breakfast
-                  ? "data-[state=checked]:bg-primary data-[state=checked]:border-none text-white"
-                  : ""
-              }
+              meal={snack}
+              checked={Boolean(checkedMeals.snacks[idx])}
+              onCheckedChange={(val) => handleSnackChange(idx, val)}
             />
-          </CardHeader>
-          <CardContent
-            className={`pt-4 ${checkedMeals.breakfast ? "opacity-60 grayscale-[50%]" : ""}`}
-          >
-            <h3
-              className={`font-bold text-lg mb-1 ${checkedMeals.breakfast ? "line-through text-muted-foreground" : "text-foreground"}`}
-            >
-              {content.breakfast?.name}
-            </h3>
-            <div className="text-primary font-black text-xs bg-primary/10 w-fit px-2 py-1 rounded mb-3">
-              {content.breakfast?.calories} KCAL
-            </div>
-            {content.breakfast?.ingredients?.length > 0 && (
-              <div className="text-[12px] text-muted-foreground mt-2 border-t pt-2">
-                <p className="font-bold uppercase tracking-tighter mb-1">
-                  Ingredients:
-                </p>
-                <ul className="space-y-1">
-                  {content.breakfast.ingredients.map((ing, idx) => (
-                    <li key={idx}>
-                      {ing.amount} {ing.unit} {ing.name}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {content.breakfast?.notes && (
-              <p className="text-xs italic text-muted-foreground mt-2 border-t pt-2">
-                &ldquo;{content.breakfast.notes}&rdquo;
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Lunch */}
-        <Card
-          className={`transition-all duration-200 shadow-sm ${checkedMeals.lunch ? "bg-muted/50 border-primary/30" : ""}`}
-        >
-          <CardHeader className="pb-3 border-b border-border flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
-              Lunch
-            </CardTitle>
-            <Checkbox
-              checked={checkedMeals.lunch}
-              onCheckedChange={(c) => handleMealChange("lunch", c as boolean)}
-              className={
-                checkedMeals.lunch
-                  ? "data-[state=checked]:bg-primary data-[state=checked]:border-none text-white"
-                  : ""
-              }
-            />
-          </CardHeader>
-          <CardContent
-            className={`pt-4 ${checkedMeals.lunch ? "opacity-60 grayscale-[50%]" : ""}`}
-          >
-            <h3
-              className={`font-bold text-lg mb-1 ${checkedMeals.lunch ? "line-through text-muted-foreground" : "text-foreground"}`}
-            >
-              {content.lunch?.name}
-            </h3>
-            <div className="text-primary font-black text-xs bg-primary/10 w-fit px-2 py-1 rounded mb-3">
-              {content.lunch?.calories} KCAL
-            </div>
-            {content.lunch?.ingredients?.length > 0 && (
-              <div className="text-[12px] text-muted-foreground mt-2 border-t pt-2">
-                <p className="font-bold uppercase tracking-tighter mb-1">
-                  Ingredients:
-                </p>
-                <ul className="space-y-1">
-                  {content.lunch.ingredients.map((ing, idx) => (
-                    <li key={idx}>
-                      {ing.amount} {ing.unit} {ing.name}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {content.lunch?.notes && (
-              <p className="text-xs italic text-muted-foreground mt-2 border-t pt-2">
-                &ldquo;{content.lunch.notes}&rdquo;
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Dinner */}
-        <Card
-          className={`transition-all duration-200 shadow-sm ${checkedMeals.dinner ? "bg-muted/50 border-primary/30" : ""}`}
-        >
-          <CardHeader className="pb-3 border-b border-border flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
-              Dinner
-            </CardTitle>
-            <Checkbox
-              checked={checkedMeals.dinner}
-              onCheckedChange={(c) => handleMealChange("dinner", c as boolean)}
-              className={
-                checkedMeals.dinner
-                  ? "data-[state=checked]:bg-primary data-[state=checked]:border-none text-white"
-                  : ""
-              }
-            />
-          </CardHeader>
-          <CardContent
-            className={`pt-4 ${checkedMeals.dinner ? "opacity-60 grayscale-[50%]" : ""}`}
-          >
-            <h3
-              className={`font-bold text-lg mb-1 ${checkedMeals.dinner ? "line-through text-muted-foreground" : "text-foreground"}`}
-            >
-              {content.dinner?.name}
-            </h3>
-            <div className="text-primary font-black text-xs bg-primary/10 w-fit px-2 py-1 rounded mb-3">
-              {content.dinner?.calories} KCAL
-            </div>
-            {content.dinner?.ingredients?.length > 0 && (
-              <div className="text-[12px] text-muted-foreground mt-2 border-t pt-2">
-                <p className="font-bold uppercase tracking-tighter mb-1">
-                  Ingredients:
-                </p>
-                <ul className="space-y-1">
-                  {content.dinner.ingredients.map((ing, idx) => (
-                    <li key={idx}>
-                      {ing.amount} {ing.unit} {ing.name}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {content.dinner?.notes && (
-              <p className="text-xs italic text-muted-foreground mt-2 border-t pt-2">
-                &ldquo;{content.dinner.notes}&rdquo;
-              </p>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Snacks (Single Card now) */}
-        <Card
-          className={`transition-all duration-200 shadow-sm ${checkedMeals.snacks[0] ? "bg-muted/50 border-primary/30" : ""}`}
-        >
-          <CardHeader className="pb-3 border-b border-border flex flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
-              Snacks
-            </CardTitle>
-            <Checkbox
-              checked={checkedMeals.snacks[0]}
-              onCheckedChange={(c) => handleSnackChange(0, c as boolean)}
-              className={
-                checkedMeals.snacks[0]
-                  ? "data-[state=checked]:bg-primary data-[state=checked]:border-none text-white"
-                  : ""
-              }
-            />
-          </CardHeader>
-          <CardContent
-            className={`pt-4 ${checkedMeals.snacks[0] ? "opacity-60 grayscale-[50%]" : ""}`}
-          >
-            <h3
-              className={`font-bold text-lg mb-1 ${checkedMeals.snacks[0] ? "line-through text-muted-foreground" : "text-foreground"}`}
-            >
-              {content.snacks?.name || "Daily Snacks"}
-            </h3>
-            <div className="text-primary font-black text-xs bg-primary/10 w-fit px-2 py-1 rounded mb-3">
-              {content.snacks?.calories} KCAL
-            </div>
-            {content.snacks?.ingredients?.length > 0 && (
-              <div className="text-[12px] text-muted-foreground mt-2 border-t pt-2">
-                <p className="font-bold uppercase tracking-tighter mb-1">
-                  Ingredients:
-                </p>
-                <ul className="space-y-1">
-                  {content.snacks.ingredients.map((ing, idx) => (
-                    <li key={idx}>
-                      {ing.amount} {ing.unit} {ing.name}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {content.snacks?.notes && (
-              <p className="text-xs italic text-muted-foreground mt-2 border-t pt-2">
-                &ldquo;{content.snacks.notes}&rdquo;
-              </p>
-            )}
-          </CardContent>
-        </Card>
+          ))
+        ) : (
+          <Card className="border-dashed bg-muted/20">
+            <CardHeader className="border-b border-border pb-3">
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Snacks
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="pt-4 text-sm text-muted-foreground">
+              No snacks scheduled for this day.
+            </CardContent>
+          </Card>
+        )}
       </div>
 
+      <ConfirmDialog
+        open={confirmAdvanceOpen}
+        onOpenChange={setConfirmAdvanceOpen}
+        title={`Complete Day ${(viewingDayIndex ?? 0) + 1}?`}
+        description="Marking this day complete records your progress and advances your plan to the next day."
+        confirmLabel="Complete Day"
+        variant="default"
+        isLoading={advancing}
+        onConfirm={() => void handleAdvance()}
+      />
+
       <Dialog open={showCelebration} onOpenChange={setShowCelebration}>
-        <DialogContent className="sm:max-w-md text-center" showCloseButton={false}>
-          <DialogHeader>
-            <div className="mx-auto bg-primary/10 w-16 h-16 rounded-full flex items-center justify-center mb-4">
-              <PartyPopper className="w-8 h-8 text-primary" />
+        <DialogContent className="text-center sm:max-w-md">
+          <DialogHeader className="items-center text-center">
+            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-brand/15 text-brand">
+              <PartyPopper className="h-7 w-7" aria-hidden="true" />
             </div>
-            <DialogTitle className="text-2xl font-bold">Congratulations!</DialogTitle>
-            <DialogDescription className="text-base mt-2">
-              You have successfully completed this meal plan. Great job staying committed to your nutritional goals!
+            <DialogTitle className="text-2xl font-bold">
+              Plan Completed!
+            </DialogTitle>
+            <DialogDescription className="mt-1 text-sm">
+              You finished every day of {planTitle}. Great work staying
+              consistent with your nutrition goals.
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter className="sm:justify-center mt-6">
-            <Button onClick={() => setShowCelebration(false)} className="px-8">
-              Close
-            </Button>
+          <DialogFooter className="mt-4 sm:justify-center">
+            <Button onClick={() => setShowCelebration(false)}>Close</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

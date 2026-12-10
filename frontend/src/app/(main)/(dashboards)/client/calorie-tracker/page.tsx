@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { toast } from "sonner";
 import { getUserFacingErrorMessage, resolveApiUrl } from "@/lib/api";
 import {
   AIPrediction,
@@ -18,13 +20,14 @@ import {
   getIngredientName,
   postManualCalorieLog,
 } from "@/lib/client";
-import { toast } from "sonner";
 import CalorieDailySummary from "@/components/calorie-tracker/CalorieDailySummary";
 import AIMealConfirmationModal, {
   type EditablePrediction,
 } from "@/components/calorie-tracker/AIMealConfirmationModal";
 import MealLoggingSection from "@/components/calorie-tracker/MealLoggingSection";
 import { useAICalorieTracker } from "@/hooks/useAICalorieTracker";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { ErrorState } from "@/components/ui/ErrorState";
 
 const MEAL_LABELS: Record<MealType, string> = {
   breakfast: "Breakfast",
@@ -37,7 +40,9 @@ function getToday(): string {
   return formatDateParam(new Date());
 }
 
-function extractPredictions(predictions?: AIPrediction[] | { predictions?: AIPrediction[] } | null): AIPrediction[] {
+function extractPredictions(
+  predictions?: AIPrediction[] | { predictions?: AIPrediction[] } | null,
+): AIPrediction[] {
   if (!predictions) return [];
   if (Array.isArray(predictions)) return predictions;
   if (typeof predictions === "object" && Array.isArray(predictions.predictions)) {
@@ -52,10 +57,6 @@ function predictionLabel(prediction: AIPrediction): string {
 
 function predictionMass(prediction: AIPrediction): number {
   return prediction.mass_grams ?? prediction.mass ?? 100;
-}
-
-function errorMessage(error: unknown, fallback: string): string {
-  return getUserFacingErrorMessage(error, fallback);
 }
 
 function mealSummary(logs: CalorieLog[], mealType: MealType): CalorieLog[] {
@@ -73,7 +74,6 @@ function getTodayTotals(logs: CalorieLog[], progress: ClientProgress | null) {
       fats: progress.total_fats_consumed ?? 0,
     };
   }
-
   return logs.reduce(
     (totals, log) => {
       if (log.status !== "saved") return totals;
@@ -106,12 +106,14 @@ function getIsSubscriptionActive(
       status?.is_premium && subscription.status === "active" && !hasExpired,
     );
   }
-
   return Boolean(status?.is_premium && subscription.status === "active");
 }
 
-export default function CalorieTrackerPage() {
-  const [activeTab, setActiveTab] = useState<"ai" | "manual">("manual");
+function CalorieTrackerContent() {
+  const searchParams = useSearchParams();
+  const initialTab = searchParams?.get("tab") === "ai" ? "ai" : "manual";
+
+  const [activeTab, setActiveTab] = useState<"ai" | "manual">(initialTab);
   const [subscriptionStatus, setSubscriptionStatus] =
     useState<ClientSubscriptionStatus | null>(null);
   const [subscriptionLoading, setSubscriptionLoading] = useState(true);
@@ -136,6 +138,12 @@ export default function CalorieTrackerPage() {
     carbs?: number;
     fats?: number;
   } | null>(null);
+  const baseMacrosRef = useRef<{
+    calories: number;
+    protein: number;
+    carbs: number;
+    fats: number;
+  } | null>(null);
 
   // Manual Entry State
   const [mealType, setMealType] = useState<MealType>("lunch");
@@ -146,9 +154,17 @@ export default function CalorieTrackerPage() {
   >([]);
   const [manualSubmitting, setManualSubmitting] = useState(false);
 
+  useEffect(() => {
+    const paramTab = searchParams?.get("tab");
+    if (paramTab === "ai" || paramTab === "manual") {
+      setActiveTab(paramTab);
+    }
+  }, [searchParams]);
+
   const loadToday = useCallback(async () => {
     const today = getToday();
     setLogsLoading(true);
+    setPageError(null);
     try {
       const [logs, progress, profileData] = await Promise.all([
         getCalorieLogs(today),
@@ -164,7 +180,7 @@ export default function CalorieTrackerPage() {
       );
     } catch (loadError) {
       console.error("Failed to load calorie logs", loadError);
-      setPageError("Could not load today's calorie log.");
+      setPageError("Could not load today's calorie log. Please try again.");
     } finally {
       setLogsLoading(false);
     }
@@ -182,7 +198,6 @@ export default function CalorieTrackerPage() {
 
   useEffect(() => {
     let isMounted = true;
-
     const loadSubscription = async () => {
       try {
         const status = await getClientSubscriptionStatus();
@@ -194,10 +209,8 @@ export default function CalorieTrackerPage() {
         if (isMounted) setSubscriptionLoading(false);
       }
     };
-
     void loadSubscription();
     void loadToday();
-
     return () => {
       isMounted = false;
     };
@@ -206,7 +219,9 @@ export default function CalorieTrackerPage() {
   // Synchronize AI Review State with Modal
   useEffect(() => {
     if (aiTracker.uiStatus === "review" && aiTracker.job) {
-      const preds = extractPredictions(aiTracker.job.predictions || aiTracker.job.ai_raw_prediction);
+      const preds = extractPredictions(
+        aiTracker.job.predictions || aiTracker.job.ai_raw_prediction,
+      );
       const grouped = preds.reduce(
         (acc, pred) => {
           const label = predictionLabel(pred).toLowerCase().trim();
@@ -243,27 +258,36 @@ export default function CalorieTrackerPage() {
       );
 
       setEditableItems(
-        Object.entries(grouped).map(([, data], index) => ({
-          id: `${aiTracker.logId ?? Date.now()}-${index}`,
-          label: data.originalLabel,
-          mass_grams: String(data.mass_grams.toFixed(1)),
-          calories: data.hasCalories ? data.calories : undefined,
-          count: data.count,
-          confidence:
-            data.count > 0
-              ? Number((data.confidenceSum / data.count).toFixed(3))
-              : undefined,
-        })),
+        Object.entries(grouped).map(([, data], index) => {
+          const mass = Math.max(0, data.mass_grams);
+          const kcalPerGram =
+            data.hasCalories && mass > 0 ? data.calories / mass : undefined;
+          return {
+            id: `${aiTracker.logId ?? Date.now()}-${index}`,
+            label: data.originalLabel,
+            mass_grams: String(mass.toFixed(1)),
+            calories: data.hasCalories ? data.calories : undefined,
+            kcalPerGram,
+            count: data.count,
+            confidence:
+              data.count > 0
+                ? Number((data.confidenceSum / data.count).toFixed(3))
+                : undefined,
+          };
+        }),
       );
 
       if (aiTracker.job.nutrition_preview) {
-        setEstimatedNutrition({
+        const base = {
           calories: aiTracker.job.nutrition_preview.total_calories || 0,
           protein: aiTracker.job.nutrition_preview.total_protein || 0,
           carbs: aiTracker.job.nutrition_preview.total_carbs || 0,
           fats: aiTracker.job.nutrition_preview.total_fats || 0,
-        });
+        };
+        baseMacrosRef.current = base;
+        setEstimatedNutrition(base);
       } else {
+        baseMacrosRef.current = null;
         setEstimatedNutrition(null);
       }
 
@@ -297,32 +321,22 @@ export default function CalorieTrackerPage() {
     [subscriptionStatus],
   );
 
-  const handleAiUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = event.target.files?.[0];
-    if (!selectedFile) return;
-
-    if (selectedFile.size > 10 * 1024 * 1024) {
-      toast.error("Image must be under 10MB. Please choose a smaller file.");
-      event.target.value = "";
-      return;
-    }
-
-    setSelectedAiFile(selectedFile);
-  };
-
-  const submitAiAnalysis = async () => {
-    if (!selectedAiFile) return;
-    await aiTracker.submitPhoto(selectedAiFile, mealType);
-  };
-
   const recalculateTotals = (items: EditablePrediction[]) => {
-    const totalCals = items.reduce(
-      (sum, item) => sum + (item.calories || 0),
-      0,
-    );
-    setEstimatedNutrition((prev) =>
-      prev ? { ...prev, calories: totalCals } : { calories: totalCals },
-    );
+    const totalCals = items.reduce((sum, item) => sum + (item.calories || 0), 0);
+    const base = baseMacrosRef.current;
+    if (base && base.calories > 0) {
+      const ratio = totalCals / base.calories;
+      setEstimatedNutrition({
+        calories: totalCals,
+        protein: Number((base.protein * ratio).toFixed(1)),
+        carbs: Number((base.carbs * ratio).toFixed(1)),
+        fats: Number((base.fats * ratio).toFixed(1)),
+      });
+    } else {
+      setEstimatedNutrition((prev) =>
+        prev ? { ...prev, calories: totalCals } : { calories: totalCals },
+      );
+    }
   };
 
   const handleItemChange = (
@@ -332,16 +346,13 @@ export default function CalorieTrackerPage() {
   ) => {
     setEditableItems((items) => {
       const newItems = items.map((item) => {
-        if (item.id === id) {
-          const updated = { ...item, [field]: value };
-          if (field === "mass_grams" && item.calories !== undefined) {
-            const oldMass = Number(item.mass_grams) || 1;
-            const newMass = Number(value) || 0;
-            updated.calories = (item.calories / oldMass) * newMass;
-          }
-          return updated;
+        if (item.id !== id) return item;
+        const updated = { ...item, [field]: value };
+        if (field === "mass_grams" && item.kcalPerGram !== undefined) {
+          const newMass = Math.max(0, Number(value) || 0);
+          updated.calories = item.kcalPerGram * newMass;
         }
-        return item;
+        return updated;
       });
       recalculateTotals(newItems);
       return newItems;
@@ -350,25 +361,26 @@ export default function CalorieTrackerPage() {
 
   const handleAddItem = () => {
     setEditableItems((items) => {
-      const newItems = [
+      const next = [
         ...items,
         {
           id: `manual-${Date.now()}`,
           label: "New ingredient",
           mass_grams: "100",
           calories: 0,
+          kcalPerGram: 0,
         },
       ];
-      recalculateTotals(newItems);
-      return newItems;
+      recalculateTotals(next);
+      return next;
     });
   };
 
   const handleRemoveItem = (id: string) => {
     setEditableItems((items) => {
-      const newItems = items.filter((item) => item.id !== id);
-      recalculateTotals(newItems);
-      return newItems;
+      const next = items.filter((item) => item.id !== id);
+      recalculateTotals(next);
+      return next;
     });
   };
 
@@ -400,7 +412,7 @@ export default function CalorieTrackerPage() {
     } catch (confirmError) {
       console.error("Failed to confirm AI meal", confirmError);
       toast.error(
-        errorMessage(
+        getUserFacingErrorMessage(
           confirmError,
           "Could not save the AI meal. Please review the ingredients and try again.",
         ),
@@ -420,14 +432,16 @@ export default function CalorieTrackerPage() {
       setEstimatedNutrition(null);
       toast.info("AI meal analysis discarded.");
     } catch (discardErr) {
-      console.warn("Discard error:", discardErr);
+      console.error("Discard error:", discardErr);
+      toast.error(
+        getUserFacingErrorMessage(
+          discardErr,
+          "Could not discard this scan. Please try again.",
+        ),
+      );
     } finally {
       setDiscardingAi(false);
     }
-  };
-
-  const handleCloseModal = () => {
-    setIsModalOpen(false);
   };
 
   const addManualIngredient = () => {
@@ -436,7 +450,6 @@ export default function CalorieTrackerPage() {
       toast.error("Enter an ingredient name and a mass greater than 0g.");
       return;
     }
-
     setIngredients((items) => [
       ...items,
       { name: ingredientName.trim(), mass_grams: mass },
@@ -445,19 +458,12 @@ export default function CalorieTrackerPage() {
     setIngredientMass("");
   };
 
-  const removeManualIngredient = (indexToRemove: number) => {
-    setIngredients((items) =>
-      items.filter((_, index) => index !== indexToRemove),
-    );
-  };
-
   const submitManualLog = async (event: React.FormEvent) => {
     event.preventDefault();
     if (ingredients.length === 0) {
       toast.error("Please add at least one ingredient.");
       return;
     }
-
     setManualSubmitting(true);
     try {
       await postManualCalorieLog({ meal_type: mealType, ingredients });
@@ -467,50 +473,51 @@ export default function CalorieTrackerPage() {
     } catch (submitError) {
       console.error("Failed to log manual meal", submitError);
       toast.error(
-        errorMessage(submitError, "Could not log this meal. Please try again."),
+        getUserFacingErrorMessage(
+          submitError,
+          "Could not log this meal. Please try again.",
+        ),
       );
     } finally {
       setManualSubmitting(false);
     }
   };
 
-  const handleSwitchToManual = () => {
-    setActiveTab("manual");
-    setMealType(aiTracker.mealType);
-    aiTracker.reset();
-  };
+  const hasPendingReview = aiTracker.uiStatus === "review" && !isModalOpen;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="space-y-6">
       <AIMealConfirmationModal
         isOpen={isModalOpen}
-        onClose={handleCloseModal}
+        onClose={() => setIsModalOpen(false)}
         onDiscard={handleDiscardMeal}
         discarding={discardingAi}
-        segmentedImageUrl={aiTracker.overlayUrl ? resolveApiUrl(aiTracker.overlayUrl) ?? aiTracker.overlayUrl : null}
+        segmentedImageUrl={
+          aiTracker.overlayUrl
+            ? (resolveApiUrl(aiTracker.overlayUrl) ?? aiTracker.overlayUrl)
+            : null
+        }
         estimatedNutrition={estimatedNutrition}
         editableItems={editableItems}
         onItemChange={handleItemChange}
         onRemoveItem={handleRemoveItem}
         onAddItem={handleAddItem}
-        onSave={handleSaveMeal}
+        onSave={() => void handleSaveMeal()}
         confirmingAi={confirmingAi}
       />
 
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight text-foreground">
-          Calorie Tracker
-        </h1>
-        <p className="text-muted-foreground">
-          Log your meals manually or use premium AI tracking.
-        </p>
-      </div>
+      <PageHeader
+        title="Calorie Tracker"
+        description="Log meals manually or scan meal photos with SVMB Pro AI estimation."
+      />
 
-      {pageError && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          {pageError}
-        </div>
-      )}
+      {pageError ? (
+        <ErrorState
+          title="Could not load today's intake"
+          message={pageError}
+          onRetry={() => void loadToday()}
+        />
+      ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <CalorieDailySummary
@@ -547,20 +554,31 @@ export default function CalorieTrackerPage() {
             aiFile={selectedAiFile}
             aiStatus={aiTracker.uiStatus}
             aiLoading={aiTracker.isSubmitting || aiTracker.isPolling}
+            isCancellingAi={aiTracker.isCancelling}
             queuePosition={aiTracker.queuePosition}
             etaSeconds={aiTracker.etaSeconds}
             elapsedSeconds={aiTracker.elapsedSeconds}
             queueDelayWarning={aiTracker.queueDelayWarning}
             aiErrorMessage={aiTracker.errorMessage}
             suggestManual={aiTracker.suggestManual}
-            handleAiUpload={handleAiUpload}
-            submitAiAnalysis={submitAiAnalysis}
-            onCancelAiJob={aiTracker.cancelJob}
+            hasPendingReview={hasPendingReview}
+            onResumeReview={() => setIsModalOpen(true)}
+            onAiFileChange={setSelectedAiFile}
+            submitAiAnalysis={() => {
+              if (selectedAiFile) {
+                void aiTracker.submitPhoto(selectedAiFile, mealType);
+              }
+            }}
+            onCancelAiJob={() => void aiTracker.cancelJob()}
             onResetAi={() => {
               setSelectedAiFile(null);
               aiTracker.reset();
             }}
-            onSwitchToManual={handleSwitchToManual}
+            onSwitchToManual={() => {
+              setActiveTab("manual");
+              setMealType(aiTracker.mealType);
+              aiTracker.reset();
+            }}
             manualSubmitting={manualSubmitting}
             ingredientInput={ingredientName}
             setIngredientInput={setIngredientName}
@@ -568,11 +586,21 @@ export default function CalorieTrackerPage() {
             setMassInput={setIngredientMass}
             ingredients={ingredients}
             addManualIngredient={addManualIngredient}
-            removeManualIngredient={removeManualIngredient}
+            removeManualIngredient={(idx) =>
+              setIngredients((items) => items.filter((_, i) => i !== idx))
+            }
             submitManualLog={submitManualLog}
           />
         </div>
       </div>
     </div>
+  );
+}
+
+export default function CalorieTrackerPage() {
+  return (
+    <Suspense fallback={null}>
+      <CalorieTrackerContent />
+    </Suspense>
   );
 }
