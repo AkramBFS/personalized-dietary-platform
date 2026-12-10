@@ -389,18 +389,8 @@ export default function PlanMarketplace() {
     <div className="bg-background text-foreground">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-16 px-6 pt-28 pb-20">
         {/* Hero */}
-        <section className="relative flex min-h-[380px] items-center overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-          <Image
-            alt="Nutritious prepared meals available through SVMB plans"
-            className="z-0 object-cover opacity-85"
-            src="/branding/marketplace.png"
-            fill
-            priority
-            sizes="100vw"
-          />
-          <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-r from-background/95 via-background/80 to-background/30" />
-
-          <div className="relative z-20 max-w-2xl px-6 py-12 sm:px-12 space-y-5">
+        <section className="grid grid-cols-1 items-center gap-10 rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-10 lg:grid-cols-12">
+          <div className="space-y-5 lg:col-span-6">
             <span className="inline-flex items-center gap-2 rounded-full border border-brand/30 bg-brand/10 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-brand">
               <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
               SVMB Plan Marketplace
@@ -429,6 +419,17 @@ export default function PlanMarketplace() {
                 <Link href="/consultations">Want 1-on-1 Coaching?</Link>
               </Button>
             </div>
+          </div>
+
+          <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-border bg-muted lg:col-span-6">
+            <Image
+              alt="Nutritious prepared meals available through SVMB plans"
+              className="object-cover"
+              src="/branding/marketplace.png"
+              fill
+              priority
+              sizes="(max-width: 1024px) 100vw, 50vw"
+            />
           </div>
         </section>
 

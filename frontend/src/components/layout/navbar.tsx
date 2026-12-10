@@ -140,10 +140,10 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
       className={cn(
         "fixed top-0 inset-x-0 z-50 transition-all duration-200",
         isScrolled
-          ? "border-b border-border/80 bg-background/90 backdrop-blur-md shadow-xs"
+          ? "border-b border-border/80 bg-background/95 backdrop-blur-md shadow-xs"
           : isLanding
-          ? "border-b border-transparent bg-gradient-to-b from-background/85 via-background/45 to-transparent"
-          : "border-b border-border/50 bg-background/80 backdrop-blur-md"
+          ? "border-b border-border/60 bg-background/95 backdrop-blur-md"
+          : "border-b border-border/60 bg-background/90 backdrop-blur-md"
       )}
     >
       <nav

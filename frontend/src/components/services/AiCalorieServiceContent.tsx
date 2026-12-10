@@ -120,8 +120,9 @@ export function AiCalorieServiceContent() {
         <div className="lg:col-span-5">
           <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
             <div className="relative aspect-[4/3] w-full overflow-hidden bg-muted">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="/branding/final-frame.png"
+                src="/branding/final-frame.jpeg"
                 alt="Layered meal illustration demonstrating SVMB ingredient and macronutrient breakdown"
                 className="h-full w-full object-cover"
               />

@@ -499,7 +499,7 @@ export default function UnifiedHeroSection() {
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/branding/final-frame.png"
+              src="/branding/final-frame.jpeg"
               alt="Layered burger nutritional scan preview"
               className="h-full w-full object-cover"
             />
@@ -612,13 +612,13 @@ export default function UnifiedHeroSection() {
         className="relative z-20 mx-auto w-full max-w-5xl px-6 pt-16 text-center font-sans"
       >
         <div className="mx-auto flex flex-col items-center">
-          <p className="text-xs sm:text-sm font-bold uppercase tracking-[0.12em] text-primary">
+          <p className="text-xs sm:text-sm font-bold uppercase tracking-[0.12em] text-[#3DDC97]">
             {BRAND_NAME} / Personalized Dietary Assessment Platform
           </p>
 
           <h1 className="mt-4 max-w-4xl font-display font-bold text-white text-4xl sm:text-5xl md:text-6xl lg:text-7xl leading-[1.04] tracking-tight">
             Your personal{" "}
-            <span className="text-primary">AI dietitian</span>, powered by data
+            <span className="text-[#3DDC97]">AI dietitian</span>, powered by data
           </h1>
 
           <p className="mt-5 max-w-2xl text-sm sm:text-base md:text-lg leading-relaxed text-slate-200">
@@ -652,7 +652,7 @@ export default function UnifiedHeroSection() {
             className="mt-12 inline-flex flex-col items-center gap-1.5 text-xs font-medium uppercase tracking-widest text-slate-300/80"
           >
             <span>Scroll to explore AI meal scan</span>
-            <ChevronDown className="size-4 motion-safe:animate-bounce text-primary" />
+            <ChevronDown className="size-4 motion-safe:animate-bounce text-[#3DDC97]" />
           </div>
         </div>
       </div>
