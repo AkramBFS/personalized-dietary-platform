@@ -384,7 +384,7 @@ export default function UnifiedHeroSection() {
         className={
           isMobileOverlay
             ? "pointer-events-auto rounded-xl border border-primary/40 bg-card/95 backdrop-blur-md p-4 shadow-xl text-foreground"
-            : "pointer-events-auto absolute w-72 rounded-xl border border-primary/40 bg-card/90 backdrop-blur-md p-4 shadow-xl text-foreground transition-all duration-200"
+            : "pointer-events-auto absolute w-72 rounded-xl border border-primary/40 bg-card/90 backdrop-blur-md p-4 shadow-xl text-foreground transition-opacity duration-150"
         }
         style={
           isMobileOverlay
@@ -704,10 +704,12 @@ export default function UnifiedHeroSection() {
           </svg>
         </div>
 
-        {/* Top Scan Context Pill (positioned safely below the persistent h-16 navbar) */}
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 rounded-full border border-primary/30 bg-card/85 px-4 py-1.5 backdrop-blur-md text-xs font-medium text-foreground shadow-md whitespace-nowrap">
-          <ScanLine className="size-3.5 text-primary" aria-hidden="true" />
-          <span>{BRAND_NAME} Vision · 7 Layers</span>
+        {/* Top-Left Scan Context Badge (clear of burger center column, non-blocking) */}
+        <div className="pointer-events-none absolute top-4 left-4 sm:top-6 sm:left-6 z-20 flex items-center gap-2.5 rounded-full border border-primary/30 bg-card/80 px-3.5 py-1.5 backdrop-blur-md text-[11px] sm:text-xs font-medium text-foreground shadow-md whitespace-nowrap">
+          <ScanLine className="size-3.5 text-primary shrink-0" aria-hidden="true" />
+          <span>
+            {BRAND_NAME} Vision · {FOOD_DATA.length} Layers
+          </span>
           <span className="hidden sm:inline text-muted-foreground">·</span>
           <span className="hidden sm:inline font-semibold text-primary tabular-nums">
             {TOTAL_MEAL_KCAL} kcal total
@@ -816,20 +818,26 @@ export default function UnifiedHeroSection() {
 
         {/* Mobile Active Nutrient Card */}
         {activeFood && (
-          <div className="md:hidden absolute inset-x-4 bottom-24 z-30">
+          <div className="md:hidden absolute inset-x-4 bottom-16 z-30">
             {renderNutrientCard(activeFood, true)}
           </div>
         )}
 
-        {/* Accessible Touch & Keyboard Layer Selector Strip */}
-        <div className="absolute bottom-4 inset-x-4 z-30 flex flex-col items-center gap-2 pointer-events-auto">
-          <p className="text-xs font-medium text-slate-200/90 bg-black/55 backdrop-blur-sm px-3 py-1 rounded-full">
-            Hover, tap, or select any layer to inspect nutrients
-          </p>
+        {/* Desktop Non-Blocking Interaction Hint (bottom-left margin, clear of burger) */}
+        <div className="pointer-events-none hidden md:flex absolute bottom-6 left-6 z-20 items-center gap-2 rounded-full border border-primary/25 bg-card/75 px-3.5 py-1.5 backdrop-blur-md text-xs text-muted-foreground shadow-sm">
+          <span
+            className="size-1.5 rounded-full bg-primary shrink-0"
+            aria-hidden="true"
+          />
+          <span>Hover or click any layer to inspect nutrients</span>
+        </div>
+
+        {/* Mobile Touch Layer Selector Strip (hidden on desktop so burger hover is unobstructed) */}
+        <div className="md:hidden absolute bottom-2 inset-x-3 z-30 flex justify-center pointer-events-auto">
           <div
             role="group"
             aria-label="Select burger layer to inspect"
-            className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-1 px-1"
+            className="flex max-w-full items-center gap-1.5 overflow-x-auto py-1 px-1"
           >
             {FOOD_DATA.map((food) => {
               const isSelected = activeFood?.id === food.id;
@@ -838,13 +846,11 @@ export default function UnifiedHeroSection() {
                   key={food.id}
                   type="button"
                   aria-pressed={isSelected}
-                  onMouseEnter={() => setHoveredFood(food)}
-                  onMouseLeave={() => setHoveredFood(null)}
                   onClick={() => toggleSelectFood(food)}
                   className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     isSelected
                       ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                      : "border-white/20 bg-black/65 text-white hover:border-primary/70 hover:bg-black/80"
+                      : "border-white/20 bg-black/70 text-white hover:border-primary/70 hover:bg-black/85"
                   }`}
                 >
                   {food.shortLabel}
