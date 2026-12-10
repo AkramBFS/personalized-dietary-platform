@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/Button";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Calendar, Clock, Search, Video } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -10,8 +9,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -20,37 +19,27 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { toast } from "sonner";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { TableSkeletonRows } from "@/components/ui/TableSkeleton";
 import {
-  addNutritionistPatientNote,
+  ConsultationDetailDialog,
+  getConsultationStatusLabel,
+  getConsultationStatusTone,
+} from "@/components/nutritionist/ConsultationDetailDialog";
+import {
   getNutritionistConsultations,
-  getNutritionistPatientProfile,
-  NutritionistConsultation,
-  NutritionistPatientProfile,
-  patchConsultationZoomLink,
-  patchConsultationStatus,
+  type NutritionistConsultation,
 } from "@/lib/nutritionist";
-import { X, CheckCircle, Ban } from "lucide-react";
-import { resolveApiUrl } from "@/lib/api";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  formatDate,
+  formatSnakeLabel,
+  formatTimeString,
+} from "@/lib/formatters";
 
-function statusBadge(status: NutritionistConsultation["status"]) {
-  if (status === "scheduled") return <Badge variant="outline">Scheduled</Badge>;
-  if (status === "notified")
-    return (
-      <Badge
-        variant="secondary"
-        className="bg-primary/15 text-primary border-0"
-      >
-        Notified
-      </Badge>
-    );
-  if (status === "finished")
-    return (
-      <Badge className="bg-primary text-primary-foreground">Finished</Badge>
-    );
-  return <Badge variant="destructive">Cancelled</Badge>;
-}
+type FilterStatus = "all" | "upcoming" | "finished" | "cancelled";
 
 export default function ConsultationsPage() {
   const [consultations, setConsultations] = useState<
@@ -59,285 +48,285 @@ export default function ConsultationsPage() {
   const [selected, setSelected] = useState<NutritionistConsultation | null>(
     null,
   );
-  const [patientProfile, setPatientProfile] =
-    useState<NutritionistPatientProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [zoomLink, setZoomLink] = useState("");
-  const [noteInput, setNoteInput] = useState("");
-  const [isSavingZoom, setIsSavingZoom] = useState(false);
-  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<FilterStatus>("all");
+  const [search, setSearch] = useState("");
 
-  useEffect(() => {
-    const loadConsultations = async () => {
-      try {
-        const payload = await getNutritionistConsultations();
-        setConsultations(payload);
-      } catch {
-        toast.error("Failed to load consultations.");
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    void loadConsultations();
+  const loadConsultations = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const payload = await getNutritionistConsultations();
+      setConsultations(Array.isArray(payload) ? payload : []);
+    } catch {
+      setError("We couldn't load your consultations right now. Please try again.");
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    if (!selected) {
-      setPatientProfile(null);
-      setZoomLink("");
-      return;
-    }
-    setZoomLink(selected.zoom_link ?? "");
-    const loadPatient = async () => {
-      try {
-        const profile = await getNutritionistPatientProfile(selected.client_id);
-        setPatientProfile(profile);
-      } catch {
-        toast.error("Failed to load patient profile.");
-      }
-    };
-    void loadPatient();
-  }, [selected]);
+    void loadConsultations();
+  }, [loadConsultations]);
 
-  const saveZoomLink = async () => {
-    if (!selected || !zoomLink.trim()) return;
-    setIsSavingZoom(true);
-    try {
-      await patchConsultationZoomLink(selected.id, zoomLink.trim());
-      setConsultations((prev) =>
-        prev.map((row) =>
-          row.id === selected.id
-            ? { ...row, zoom_link: zoomLink.trim(), status: "notified" }
-            : row,
-        ),
-      );
-      setSelected((prev) =>
-        prev
-          ? { ...prev, zoom_link: zoomLink.trim(), status: "notified" }
-          : prev,
-      );
-      toast.success("Zoom link saved and client notified.");
-    } catch {
-      toast.error("Could not update zoom link.");
-    } finally {
-      setIsSavingZoom(false);
-    }
-  };
+  const filteredConsultations = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return consultations.filter((item) => {
+      const matchesStatus =
+        statusFilter === "all"
+          ? true
+          : statusFilter === "upcoming"
+            ? item.status === "scheduled" || item.status === "notified"
+            : item.status === statusFilter;
+      const matchesQuery =
+        !q || (item.client_username || "").toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [consultations, statusFilter, search]);
 
-  const savePatientNote = async () => {
-    if (!selected || !noteInput.trim()) return;
-    setIsSavingNote(true);
-    try {
-      await addNutritionistPatientNote(selected.client_id, {
-        note_content: noteInput.trim(),
-      });
-      setPatientProfile((prev) =>
-        prev ? { ...prev, notes: [noteInput.trim(), ...prev.notes] } : prev,
-      );
-      setNoteInput("");
-      toast.success("Patient note added.");
-    } catch {
-      toast.error("Could not save patient note.");
-    } finally {
-      setIsSavingNote(false);
-    }
-  };
-
-  const handleStatusUpdate = async (status: "finished" | "cancelled") => {
-    if (!selected) return;
-    try {
-      await patchConsultationStatus(selected.id, status);
-      setConsultations((prev) =>
-        prev.map((row) => (row.id === selected.id ? { ...row, status } : row)),
-      );
-      setSelected((prev) => (prev ? { ...prev, status } : prev));
-      toast.success(`Consultation marked as ${status}.`);
-    } catch {
-      toast.error(`Could not update consultation status to ${status}.`);
-    }
-  };
-
-  if (isLoading)
-    return (
-      <div className="text-sm text-muted-foreground">
-        Loading consultations...
-      </div>
+  const handleUpdated = (updated: NutritionistConsultation) => {
+    setConsultations((prev) =>
+      prev.map((row) => (row.id === updated.id ? updated : row)),
     );
+    setSelected(updated);
+  };
 
   return (
-    <div className="grid grid-cols-1 gap-6">
-      <Card className="h-fit">
-        <CardHeader>
-          <CardTitle>Upcoming Consultations</CardTitle>
-          <CardDescription>
-            Select an appointment to open the consultation workspace modal.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Patient</TableHead>
-                <TableHead>Date</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {consultations.map((consultation) => (
-                <TableRow key={consultation.id}>
-                  <TableCell>
-                    <div className="font-medium">
-                      {consultation.client_username || "Unknown Patient"}
+    <div className="mx-auto max-w-6xl space-y-6 pb-10">
+      <PageHeader
+        title="Consultations"
+        description="Manage booked client sessions, share video meeting links, and record clinical notes."
+      />
+
+      {/* Filter & Search Bar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          className="flex flex-wrap gap-1.5"
+          role="tablist"
+          aria-label="Filter consultations by status"
+        >
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "upcoming", label: "Upcoming" },
+              { id: "finished", label: "Completed" },
+              { id: "cancelled", label: "Cancelled" },
+            ] as const
+          ).map((tab) => {
+            const active = statusFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setStatusFilter(tab.id)}
+                className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  active
+                    ? "border-brand bg-brand text-brand-foreground"
+                    : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full sm:w-64">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by client name..."
+            className="pl-9"
+          />
+        </div>
+      </div>
+
+      {error ? (
+        <ErrorState
+          title="Could not load consultations"
+          message={error}
+          onRetry={() => void loadConsultations()}
+        />
+      ) : (
+        <Card className="overflow-hidden border-border shadow-xs">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Appointments</CardTitle>
+            <CardDescription>
+              Open any session to manage meeting links, status, and follow-up
+              notes.
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent className="p-0 sm:p-6 sm:pt-0">
+            {/* Mobile Stacked Cards */}
+            <div className="divide-y divide-border md:hidden">
+              {isLoading ? (
+                <div className="space-y-3 p-4">
+                  {[1, 2, 3].map((i) => (
+                    <div
+                      key={i}
+                      className="h-24 animate-pulse rounded-xl bg-muted"
+                    />
+                  ))}
+                </div>
+              ) : filteredConsultations.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={<Calendar className="h-6 w-6" aria-hidden="true" />}
+                    title="No consultations found"
+                    description={
+                      search || statusFilter !== "all"
+                        ? "Try adjusting your search or filter."
+                        : "Booked client sessions will appear here."
+                    }
+                  />
+                </div>
+              ) : (
+                filteredConsultations.map((consultation) => (
+                  <div key={consultation.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-foreground">
+                          {consultation.client_username || "Client"}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatSnakeLabel(consultation.consultation_type)}
+                        </p>
+                      </div>
+                      <StatusBadge
+                        status={consultation.status}
+                        label={getConsultationStatusLabel(consultation.status)}
+                        tone={getConsultationStatusTone(consultation.status)}
+                      />
                     </div>
-                    <div className="text-xs text-muted-foreground">
-                      {consultation.start_time} - {consultation.end_time}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                        {formatDate(consultation.appointment_date)}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                        {formatTimeString(consultation.start_time)} –{" "}
+                        {formatTimeString(consultation.end_time)}
+                      </span>
                     </div>
-                  </TableCell>
-                  <TableCell>{consultation.appointment_date}</TableCell>
-                  <TableCell>{statusBadge(consultation.status)}</TableCell>
-                  <TableCell className="text-right">
                     <Button
                       variant="outline"
                       size="sm"
+                      className="w-full"
                       onClick={() => setSelected(consultation)}
                     >
-                      Open
+                      Open Workspace
                     </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      {selected ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 px-4 py-6 backdrop-blur-sm">
-          <Card
-            className="max-h-[90vh] w-full max-w-3xl overflow-y-auto border-border"
-            data-lenis-prevent
-          >
-            <CardHeader className="flex flex-row items-start justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <Avatar className="h-12 w-12 border">
-                  <AvatarFallback>
-                    {selected.client_username?.charAt(0) || "P"}
-                  </AvatarFallback>
-                </Avatar>
-                <div>
-                  <CardTitle>Consultation Workspace</CardTitle>
-                  <CardDescription>
-                    Managing {selected.client_username || "Patient"}
-                  </CardDescription>
-                </div>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setSelected(null)}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="zoom_link">Meeting Link</Label>
-                <Input
-                  id="zoom_link"
-                  placeholder="https://zoom.us/j/..."
-                  value={zoomLink}
-                  onChange={(event) => setZoomLink(event.target.value)}
-                />
-                <div className="flex flex-wrap gap-3 pt-2">
-                  <Button
-                    onClick={saveZoomLink}
-                    disabled={isSavingZoom || !zoomLink.trim()}
-                  >
-                    {isSavingZoom ? "Saving..." : "Update & Notify"}
-                  </Button>
-                  <div className="flex-1" />
-                  <Button
-                    variant="outline"
-                    className="border-primary text-primary hover:bg-primary/10"
-                    onClick={() => handleStatusUpdate("finished")}
-                    disabled={selected.status === "finished"}
-                  >
-                    <CheckCircle className="mr-2 h-4 w-4" />
-                    Mark Finished
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="text-destructive hover:bg-destructive/10"
-                    onClick={() => handleStatusUpdate("cancelled")}
-                    disabled={selected.status === "cancelled"}
-                  >
-                    <Ban className="mr-2 h-4 w-4" />
-                    Cancel Appointment
-                  </Button>
-                </div>
-              </div>
-
-              {patientProfile ? (
-                <div className="space-y-3 rounded-md border p-3">
-                  <h4 className="font-semibold">Patient profile history</h4>
-                  <p className="text-sm">
-                    BMI: {patientProfile.bmi} | BMR: {patientProfile.bmr}
-                  </p>
-                  <p className="text-sm">Goal: {patientProfile.goal_name}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {patientProfile.health_history}
-                  </p>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <div className="rounded-md border p-2 text-sm">
-                      Current: {patientProfile.progress.current_weight} kg
-                    </div>
-                    <div className="rounded-md border p-2 text-sm">
-                      Goal: {patientProfile.progress.goal_weight} kg
-                    </div>
-                    <div className="rounded-md border p-2 text-sm">
-                      Progress adherence:{" "}
-                      {patientProfile.progress.adherence_score}%
-                    </div>
                   </div>
-                </div>
-              ) : null}
+                ))
+              )}
+            </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="note">Add note about patient</Label>
-                <textarea
-                  id="note"
-                  className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                  value={noteInput}
-                  onChange={(event) => setNoteInput(event.target.value)}
-                  placeholder="Clinical note for follow-up..."
-                />
-                <Button
-                  variant="outline"
-                  onClick={savePatientNote}
-                  disabled={isSavingNote || !noteInput.trim()}
-                >
-                  {isSavingNote ? "Saving note..." : "Save Note"}
-                </Button>
-              </div>
+            {/* Desktop Table */}
+            <div className="hidden md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40">
+                    <TableHead>Client</TableHead>
+                    <TableHead>Session Type</TableHead>
+                    <TableHead>Date &amp; Time</TableHead>
+                    <TableHead>Meeting Link</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {isLoading ? (
+                    <TableSkeletonRows columns={6} rows={5} />
+                  ) : filteredConsultations.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={6} className="py-10">
+                        <EmptyState
+                          icon={<Calendar className="h-6 w-6" aria-hidden="true" />}
+                          title="No consultations found"
+                          description={
+                            search || statusFilter !== "all"
+                              ? "Try clearing your search or choosing another status."
+                              : "Booked client appointments will appear here."
+                          }
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredConsultations.map((consultation) => (
+                      <TableRow key={consultation.id}>
+                        <TableCell className="font-semibold text-foreground">
+                          {consultation.client_username || "Client"}
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {formatSnakeLabel(consultation.consultation_type)}
+                        </TableCell>
+                        <TableCell className="text-sm">
+                          <div className="font-medium text-foreground">
+                            {formatDate(consultation.appointment_date)}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {formatTimeString(consultation.start_time)} –{" "}
+                            {formatTimeString(consultation.end_time)}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          {consultation.zoom_link ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-brand">
+                              <Video className="h-3.5 w-3.5" aria-hidden="true" />
+                              Link set
+                            </span>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              Not added
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <StatusBadge
+                            status={consultation.status}
+                            label={getConsultationStatusLabel(
+                              consultation.status,
+                            )}
+                            tone={getConsultationStatusTone(consultation.status)}
+                          />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setSelected(consultation)}
+                          >
+                            Open
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
-              {patientProfile?.notes.length ? (
-                <div className="space-y-2">
-                  <p className="text-sm font-medium">Recent notes</p>
-                  {patientProfile.notes.slice(0, 3).map((note, index) => (
-                    <p
-                      key={`${note}-${index}`}
-                      className="rounded-md border p-2 text-sm text-muted-foreground"
-                    >
-                      {note}
-                    </p>
-                  ))}
-                </div>
-              ) : null}
-            </CardContent>
-          </Card>
-        </div>
-      ) : null}
+      <ConsultationDetailDialog
+        consultation={selected}
+        open={selected !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelected(null);
+        }}
+        onConsultationUpdated={handleUpdated}
+      />
     </div>
   );
 }

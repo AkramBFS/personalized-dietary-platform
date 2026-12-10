@@ -1,12 +1,37 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  BadgePercent,
+  Calendar,
+  Clock,
+  CreditCard,
+  Download,
+  Eye,
+  FileText,
+  Info,
+  Loader2,
+  Receipt,
+  TrendingUp,
+  User,
+  Wallet,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import {
   Card,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
-  CardDescription,
 } from "@/components/ui/Card";
 import {
   Table,
@@ -17,440 +42,443 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/Button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Legend,
-} from "recharts";
-import {
-  Wallet,
-  TrendingUp,
-  BadgePercent,
-  ArrowUpRight,
-  ArrowDownRight,
-  Clock,
-  Receipt,
-  Eye,
-  X,
-  Download,
-  Calendar,
-  FileText,
-  CreditCard,
-} from "lucide-react";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import {
   getNutritionistEarnings,
-  NutritionistEarningsSummary,
   groupTransactionsByMonth,
+  type NutritionistEarningsSummary,
+  type NutritionistEarningsTransaction,
 } from "@/lib/nutritionist";
 import {
-  getNutritionistInvoices,
   getInvoiceDetail,
+  getNutritionistInvoices,
   type NutritionistInvoice,
 } from "@/lib/api";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/Button";
 import { printNutritionistStatement } from "@/lib/pdfReceipt";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatSnakeLabel,
+} from "@/lib/formatters";
 
-// ── Interfaces ──────────────────────────────────────────────────────────
-interface Payout {
-  id: number;
-  periodStart: string;
-  periodEnd: string;
-  grossAmount: number;
-  commission: number;
-  netAmount: number;
-  status: "completed" | "processing" | "upcoming";
-  paidAt: string | null;
-}
+const DEFAULT_COMMISSION_RATE = 20;
 
-const mockPayouts: Payout[] = [
-  {
-    id: 1,
-    periodStart: "2026-03-16",
-    periodEnd: "2026-03-31",
-    grossAmount: 1280.0,
-    commission: 192.0,
-    netAmount: 1088.0,
-    status: "completed",
-    paidAt: "2026-04-02",
-  },
-  {
-    id: 2,
-    periodStart: "2026-04-01",
-    periodEnd: "2026-04-15",
-    grossAmount: 965.0,
-    commission: 144.75,
-    netAmount: 820.25,
-    status: "processing",
-    paidAt: null,
-  },
-  {
-    id: 3,
-    periodStart: "2026-04-16",
-    periodEnd: "2026-04-30",
-    grossAmount: 0,
-    commission: 0,
-    netAmount: 0,
-    status: "upcoming",
-    paidAt: null,
-  },
-];
-
-// ── Helpers ─────────────────────────────────────────────────────────────
-const serviceBadge = (service: string) => {
+function serviceBadge(service: string) {
   switch (service) {
     case "consultation_advice":
       return (
-        <Badge className="bg-primary/10 text-primary hover:bg-primary/20 shadow-none border-0 text-xs">
-          Advice
+        <Badge variant="outline" className="border-brand/30 bg-brand/10 text-brand">
+          Advice Session
         </Badge>
       );
     case "consultation_custom":
       return (
-        <Badge className="bg-violet-500/10 text-violet-600 hover:bg-violet-500/20 shadow-none border-0 text-xs">
-          Custom Plan
+        <Badge
+          variant="outline"
+          className="border-border bg-accent text-foreground"
+        >
+          Custom Plan Session
         </Badge>
       );
     case "plan":
       return (
-        <Badge className="bg-primary/10 text-primary hover:bg-primary/20 shadow-none border-0 text-xs">
+        <Badge variant="outline" className="border-success/30 bg-success/10 text-success">
           Plan Sale
         </Badge>
       );
     default:
       return (
-        <Badge className="bg-muted text-muted-foreground shadow-none border-0 text-xs capitalize">
-          {service.replace("_", " ")}
+        <Badge variant="outline" className="text-muted-foreground">
+          {formatSnakeLabel(service)}
         </Badge>
       );
   }
-};
+}
 
-const payoutStatusBadge = (status: Payout["status"]) => {
-  switch (status) {
-    case "completed":
-      return (
-        <Badge className="bg-primary/10 text-primary hover:bg-primary/20 shadow-none border-0">
-          Completed
-        </Badge>
-      );
-    case "processing":
-      return (
-        <Badge className="bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 shadow-none border-0">
-          Processing
-        </Badge>
-      );
-    case "upcoming":
-      return (
-        <Badge className="bg-secondary text-muted-foreground hover:bg-secondary/80 shadow-none border-0">
-          Upcoming
-        </Badge>
-      );
-  }
-};
-
-// ── Custom tooltip ──────────────────────────────────────────────────────
 const ChartTooltip = ({
   active,
   payload,
   label,
 }: {
   active?: boolean;
-  payload?: Array<{ value: number; dataKey: string }>;
+  payload?: Array<{ value: number; name: string }>;
   label?: string;
 }) => {
-  if (!active || !payload) return null;
+  if (!active || !payload?.length) return null;
   return (
-    <div className="bg-card border border-border rounded-lg p-3 shadow-xl text-card-foreground text-sm">
-      <p className="font-semibold mb-1.5">{label}</p>
+    <div className="rounded-xl border border-border bg-card p-3 text-sm text-card-foreground shadow-lg">
+      <p className="mb-1.5 font-semibold">{label}</p>
       {payload.map((entry, i) => (
         <p key={i} className="flex justify-between gap-6">
-          <span className="text-muted-foreground capitalize">
-            {entry.dataKey}:
+          <span className="text-muted-foreground">{entry.name}:</span>
+          <span className="font-semibold tabular-nums">
+            {formatCurrency(entry.value)}
           </span>
-          <span className="font-medium">${entry.value.toLocaleString()}</span>
         </p>
       ))}
     </div>
   );
 };
 
-// ── Component ───────────────────────────────────────────────────────────
 export default function EarningsPage() {
-  const [earnings, setEarnings] = useState<NutritionistEarningsSummary | null>(
-    null,
-  );
+  const [earnings, setEarnings] =
+    useState<NutritionistEarningsSummary | null>(null);
   const [invoices, setInvoices] = useState<NutritionistInvoice[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const [selectedInvoice, setSelectedInvoice] =
     useState<NutritionistInvoice | null>(null);
   const [invoiceDetail, setInvoiceDetail] =
     useState<NutritionistInvoice | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+
+  const loadData = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const [earningsData, invoicesData] = await Promise.all([
+        getNutritionistEarnings(),
+        getNutritionistInvoices(),
+      ]);
+      setEarnings(earningsData);
+      setInvoices(Array.isArray(invoicesData) ? invoicesData : []);
+    } catch {
+      setError("We couldn't load your earnings data right now. Please try again.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const loadData = async () => {
-      try {
-        const [earningsData, invoicesData] = await Promise.all([
-          getNutritionistEarnings(),
-          getNutritionistInvoices(),
-        ]);
-        setEarnings(earningsData);
-        setInvoices(invoicesData);
-      } catch (error) {
-        console.error("Failed to load earnings data", error);
-        toast.error("Failed to load earnings.");
-      } finally {
-        setIsLoading(false);
-      }
-    };
     void loadData();
-  }, []);
+  }, [loadData]);
 
   const handleViewDetails = async (invoice: NutritionistInvoice) => {
     setSelectedInvoice(invoice);
-    setIsModalOpen(true);
+    setInvoiceDetail(null);
     setDetailsLoading(true);
     try {
       const data = await getInvoiceDetail(invoice.id);
       setInvoiceDetail(data);
-    } catch (error) {
-      console.error("Failed to fetch invoice details", error);
-      // Fallback to summary data
+    } catch {
       setInvoiceDetail(invoice);
     } finally {
       setDetailsLoading(false);
     }
   };
 
-  const availableBalance = useMemo(() => {
-    if (!earnings) return 0;
-    return earnings.total_net;
-  }, [earnings]);
-
   const monthlyIncome = useMemo(() => {
-    if (!invoices || invoices.length === 0) return [];
-    // Convert NutritionistInvoice[] to what groupTransactionsByMonth expects if needed
-    // Actually groupTransactionsByMonth expects NutritionistEarningsTransaction[]
-    // which has transaction_number, total_paid, net_earnings, item_type, created_at.
-    // NutritionistInvoice has all of these.
-    return groupTransactionsByMonth(invoices as any);
+    if (!invoices.length) return [];
+    const normalized: NutritionistEarningsTransaction[] = invoices.map((inv) => ({
+      transaction_number: inv.transaction_number,
+      total_paid: inv.total_paid ?? 0,
+      net_earnings: inv.net_earnings ?? 0,
+      item_type: (inv.item_type as NutritionistEarningsTransaction["item_type"]) || "plan",
+      created_at: inv.created_at,
+    }));
+    return groupTransactionsByMonth(normalized);
   }, [invoices]);
+
+  const effectiveCommissionRate = useMemo(() => {
+    if (earnings && earnings.total_gross > 0) {
+      return Math.round((earnings.total_commission / earnings.total_gross) * 100);
+    }
+    return DEFAULT_COMMISSION_RATE;
+  }, [earnings]);
 
   if (isLoading) {
     return (
-      <div className="text-sm text-muted-foreground">Loading earnings...</div>
-    );
-  }
-
-  if (!earnings) {
-    return (
-      <div className="text-sm text-muted-foreground">
-        Earnings data unavailable.
+      <div className="flex min-h-[400px] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-brand" />
       </div>
     );
   }
+
+  if (error || !earnings) {
+    return (
+      <div className="mx-auto max-w-6xl py-8">
+        <ErrorState
+          title="Could not load earnings"
+          message={error || "Earnings data is currently unavailable."}
+          onRetry={() => void loadData()}
+        />
+      </div>
+    );
+  }
+
+  const detailRate =
+    invoiceDetail?.commission_rate ?? effectiveCommissionRate;
+  const detailGross = invoiceDetail?.total_paid ?? 0;
+  const detailNet = invoiceDetail?.net_earnings ?? 0;
+  const detailFee = Math.max(0, detailGross - detailNet);
 
   return (
-    <div className="flex flex-col gap-8 pb-10 max-w-7xl mx-auto animate-in fade-in-50 duration-500">
-      {/* Page Title */}
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold text-foreground tracking-tight">
-          Earnings & Payouts
-        </h1>
-        <p className="text-muted-foreground mt-1">
-          Track your revenue streams, review transactions, and monitor payout
-          cycles.
-        </p>
-      </div>
+    <div className="mx-auto flex max-w-6xl flex-col gap-6 pb-10">
+      <PageHeader
+        title="Earnings & Statements"
+        description="Track consultation and marketplace revenue, platform fees, and downloadable statements."
+      />
 
-      {/* ── KPI Cards ──────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {/* Available Balance */}
-        <Card className="border-border shadow-sm">
-          <CardContent className="p-5">
-            <div className="flex items-start gap-4">
-              <div className="bg-primary/20 p-3 rounded-xl text-primary mt-1">
-                <Wallet className="w-6 h-6" />
-              </div>
-              <div className="space-y-1 flex-1">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Available Balance
-                </p>
-                <p className="text-2xl font-bold text-foreground">
-                  $
-                  {availableBalance.toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                  })}
-                </p>
-                <p className="text-sm text-primary font-medium flex items-center gap-1">
-                  <ArrowUpRight className="w-3.5 h-3.5" /> Ready to withdraw
-                </p>
-              </div>
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <Card className="border-border shadow-xs">
+          <CardContent className="flex items-start gap-4 p-5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
+              <Wallet className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Total Net Earnings
+              </p>
+              <p className="text-2xl font-bold tabular-nums text-foreground">
+                {formatCurrency(earnings.total_net)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                After {effectiveCommissionRate}% platform commission
+              </p>
             </div>
           </CardContent>
         </Card>
 
-        {/* Total Earned */}
-        <Card className="border-border shadow-sm">
-          <CardContent className="p-5">
-            <div className="flex items-start gap-4">
-              <div className="bg-secondary p-3 rounded-xl text-muted-foreground mt-1">
-                <TrendingUp className="w-6 h-6" />
-              </div>
-              <div className="space-y-1 flex-1">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Total Earned (All-Time)
-                </p>
-                <p className="text-2xl font-bold text-foreground">
-                  $
-                  {earnings.total_gross.toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                  })}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  Gross revenue before fees
-                </p>
-              </div>
+        <Card className="border-border shadow-xs">
+          <CardContent className="flex items-start gap-4 p-5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground">
+              <TrendingUp className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Gross Revenue (All-Time)
+              </p>
+              <p className="text-2xl font-bold tabular-nums text-foreground">
+                {formatCurrency(earnings.total_gross)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Before platform fees
+              </p>
             </div>
           </CardContent>
         </Card>
 
-        {/* Commission Deducted */}
-        <Card className="border-border shadow-sm">
-          <CardContent className="p-5">
-            <div className="flex items-start gap-4">
-              <div className="bg-amber-100 dark:bg-amber-900/30 p-3 rounded-xl text-amber-600 dark:text-amber-400 mt-1">
-                <TrendingUp className="w-6 h-6" />
-              </div>
-              <div className="space-y-1 flex-1">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Commission Deducted
-                </p>
-                <p className="text-2xl font-bold text-foreground">
-                  $
-                  {earnings.total_commission.toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                  })}
-                </p>
-                <p className="text-sm text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1">
-                  <ArrowDownRight className="w-3.5 h-3.5" /> 15% platform fee
-                </p>
-              </div>
+        <Card className="border-border shadow-xs sm:col-span-2 lg:col-span-1">
+          <CardContent className="flex items-start gap-4 p-5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning">
+              <BadgePercent className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Platform Commission
+              </p>
+              <p className="text-2xl font-bold tabular-nums text-foreground">
+                {formatCurrency(earnings.total_commission)}
+              </p>
+              <p className="text-xs font-medium text-warning">
+                {effectiveCommissionRate}% SVMB service fee
+              </p>
             </div>
           </CardContent>
         </Card>
       </div>
 
-      {/* ── Income Over Time Chart ──────────────────────────────────── */}
-      <Card className="border-border shadow-sm">
-        <CardContent className="p-6">
-          <h2 className="text-xl font-bold text-foreground mb-6 tracking-wide">
-            Income Over Time
-          </h2>
-          <div className="w-full h-[350px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={monthlyIncome}
-                margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
-              >
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  vertical={false}
-                  stroke="var(--border)"
-                  className="opacity-30"
-                />
-                <XAxis
-                  dataKey="month"
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-                  dy={10}
-                />
-                <YAxis
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
-                  tickFormatter={(v) => `$${v}`}
-                />
-                <Tooltip
-                  content={<ChartTooltip />}
-                  cursor={{ fill: "var(--primary)", fillOpacity: 0.08 }}
-                />
-                <Legend
-                  verticalAlign="top"
-                  align="right"
-                  iconType="circle"
-                  iconSize={8}
-                  wrapperStyle={{
-                    fontSize: 12,
-                    paddingBottom: 12,
-                    color: "var(--muted-foreground)",
-                  }}
-                />
-                <Bar
-                  dataKey="gross"
-                  name="Gross"
-                  fill="var(--primary)"
-                  radius={[6, 6, 0, 0]}
-                  barSize={28}
-                />
-                <Bar
-                  dataKey="net"
-                  name="Net"
-                  fill="var(--primary)"
-                  fillOpacity={0.7}
-                  radius={[6, 6, 0, 0]}
-                  barSize={28}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+      {/* Income Chart */}
+      <Card className="border-border shadow-xs">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Monthly Revenue</CardTitle>
+          <CardDescription>
+            Gross client payments compared with your net earnings per month.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-4">
+          {monthlyIncome.length === 0 ? (
+            <EmptyState
+              icon={<TrendingUp className="h-6 w-6" aria-hidden="true" />}
+              title="No revenue chart data yet"
+              description="Once clients purchase your consultations or meal plans, monthly totals will appear here."
+            />
+          ) : (
+            <div className="h-[320px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={monthlyIncome}
+                  margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={false}
+                    stroke="var(--border)"
+                    className="opacity-50"
+                  />
+                  <XAxis
+                    dataKey="month"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
+                    dy={8}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: "var(--muted-foreground)", fontSize: 12 }}
+                    tickFormatter={(v) => `$${v}`}
+                  />
+                  <Tooltip
+                    content={<ChartTooltip />}
+                    cursor={{ fill: "var(--muted)", fillOpacity: 0.4 }}
+                  />
+                  <Legend
+                    verticalAlign="top"
+                    align="right"
+                    iconType="circle"
+                    iconSize={8}
+                    wrapperStyle={{
+                      fontSize: 12,
+                      paddingBottom: 12,
+                    }}
+                  />
+                  <Bar
+                    dataKey="gross"
+                    name="Gross"
+                    fill="var(--muted-foreground)"
+                    fillOpacity={0.45}
+                    radius={[6, 6, 0, 0]}
+                    barSize={24}
+                  />
+                  <Bar
+                    dataKey="net"
+                    name="Net Earnings"
+                    fill="var(--brand)"
+                    radius={[6, 6, 0, 0]}
+                    barSize={24}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </CardContent>
       </Card>
 
-      {/* ── Transactions & Payouts Tabs ──────────────────────────── */}
-      <Tabs defaultValue="transactions" className="w-full">
-        <TabsList className="bg-muted border border-border mb-4">
-          <TabsTrigger value="transactions">Recent Transactions</TabsTrigger>
-          <TabsTrigger value="payouts">Payout History</TabsTrigger>
-        </TabsList>
+      {/* Payout Info Notice (replaces fabricated mockPayouts table) */}
+      <div className="flex items-start gap-3 rounded-xl border border-border bg-muted/40 p-4 text-sm">
+        <Info
+          className="mt-0.5 h-4 w-4 shrink-0 text-brand"
+          aria-hidden="true"
+        />
+        <p className="text-muted-foreground">
+          <span className="font-semibold text-foreground">
+            Payout disbursements:{" "}
+          </span>
+          Bank transfers and payout schedules are coordinated directly with SVMB
+          operations. Download any transaction statement below for your
+          accounting records.
+        </p>
+      </div>
 
-        {/* ── Transactions Table ────────────────────────────────── */}
-        <TabsContent value="transactions">
-          <Card className="border-border shadow-sm overflow-hidden">
+      {/* Transactions */}
+      <Card className="overflow-hidden border-border shadow-xs">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Recent Transactions</CardTitle>
+          <CardDescription>
+            {invoices.length} recorded transaction
+            {invoices.length === 1 ? "" : "s"}
+          </CardDescription>
+        </CardHeader>
+
+        <CardContent className="p-0 sm:p-6 sm:pt-0">
+          {/* Mobile Cards */}
+          <div className="divide-y divide-border md:hidden">
+            {invoices.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  icon={<Receipt className="h-6 w-6" aria-hidden="true" />}
+                  title="No transactions yet"
+                  description="Completed consultations and marketplace plan sales will appear here."
+                />
+              </div>
+            ) : (
+              invoices.map((invoice) => (
+                <div key={invoice.id} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-foreground">
+                        {invoice.client_username
+                          ? `@${invoice.client_username}`
+                          : "Client"}
+                      </p>
+                      <p className="font-mono text-xs text-muted-foreground">
+                        {invoice.transaction_number}
+                      </p>
+                    </div>
+                    <p className="shrink-0 font-bold tabular-nums text-brand">
+                      +{formatCurrency(invoice.net_earnings ?? 0)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {serviceBadge(invoice.item_type)}
+                      <span className="text-xs text-muted-foreground">
+                        {formatDate(invoice.created_at)}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleViewDetails(invoice)}
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      Statement
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block">
             <Table>
               <TableHeader>
-                <TableRow className="bg-muted/50 hover:bg-muted/50">
-                  <TableHead>Date & Time</TableHead>
-                  <TableHead>Reference #</TableHead>
-                  <TableHead>Client Name</TableHead>
-                  <TableHead>Service Provided</TableHead>
+                <TableRow className="bg-muted/40">
+                  <TableHead>Date</TableHead>
+                  <TableHead>Reference</TableHead>
+                  <TableHead>Client</TableHead>
+                  <TableHead>Service</TableHead>
                   <TableHead className="text-right">Net Earnings</TableHead>
                   <TableHead className="text-right">Action</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {Array.isArray(invoices) &&
+                {invoices.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-10">
+                      <EmptyState
+                        icon={<Receipt className="h-6 w-6" aria-hidden="true" />}
+                        title="No transactions yet"
+                        description="Completed consultations and marketplace plan sales will appear here."
+                      />
+                    </TableCell>
+                  </TableRow>
+                ) : (
                   invoices.map((invoice) => (
-                    <TableRow
-                      key={invoice.id}
-                      className="hover:bg-primary/5 transition-colors group"
-                    >
+                    <TableRow key={invoice.id}>
                       <TableCell className="text-sm text-muted-foreground">
-                        <div className="flex items-center gap-2">
-                          <Clock className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                          {new Date(invoice.created_at).toLocaleString()}
-                        </div>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                          {formatDateTime(invoice.created_at)}
+                        </span>
                       </TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">
                         {invoice.transaction_number}
@@ -461,278 +489,167 @@ export default function EarningsPage() {
                           : "—"}
                       </TableCell>
                       <TableCell>{serviceBadge(invoice.item_type)}</TableCell>
-                      <TableCell className="text-right font-bold text-primary">
-                        +
-                        {invoice.net_earnings
-                          ? `$${invoice.net_earnings.toFixed(2)}`
-                          : "—"}
+                      <TableCell className="text-right font-bold tabular-nums text-brand">
+                        +{formatCurrency(invoice.net_earnings ?? 0)}
                       </TableCell>
                       <TableCell className="text-right">
                         <Button
-                          variant="ghost"
+                          type="button"
+                          variant="outline"
                           size="sm"
-                          onClick={() => handleViewDetails(invoice)}
-                          className="rounded-lg hover:bg-primary hover:text-primary-foreground transition-all duration-300"
+                          onClick={() => void handleViewDetails(invoice)}
                         >
-                          <Eye className="w-4 h-4 mr-2" />
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                           View
                         </Button>
                       </TableCell>
                     </TableRow>
-                  ))}
+                  ))
+                )}
               </TableBody>
             </Table>
-            <div className="px-6 py-3 bg-muted/30 border-t border-border text-xs text-muted-foreground text-center">
-              Showing {invoices.length} most recent transactions
-            </div>
-          </Card>
-        </TabsContent>
-
-        {/* ── Payout History Table ──────────────────────────────── */}
-        <TabsContent value="payouts">
-          <Card className="border-border shadow-sm overflow-hidden">
-            <CardHeader className="pb-2">
-              <div className="flex items-center gap-2">
-                <CardTitle className="text-base">Payout Cycles</CardTitle>
-              </div>
-              <CardDescription className="text-sm">
-                Payouts are automatically processed every{" "}
-                <span className="font-semibold text-primary">15 days</span>. No
-                manual withdrawal needed.
-              </CardDescription>
-            </CardHeader>
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/50 hover:bg-muted/50">
-                  <TableHead>Period</TableHead>
-                  <TableHead>Gross</TableHead>
-                  <TableHead>Commission</TableHead>
-                  <TableHead>Net</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Paid Date</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {mockPayouts.map((payout) => (
-                  <TableRow key={payout.id}>
-                    <TableCell className="text-sm font-medium text-foreground">
-                      {payout.periodStart} → {payout.periodEnd}
-                    </TableCell>
-                    <TableCell className="text-sm text-foreground">
-                      ${payout.grossAmount.toFixed(2)}
-                    </TableCell>
-                    <TableCell className="text-sm text-amber-600 dark:text-amber-400">
-                      -${payout.commission.toFixed(2)}
-                    </TableCell>
-                    <TableCell className="text-sm font-bold text-primary">
-                      ${payout.netAmount.toFixed(2)}
-                    </TableCell>
-                    <TableCell>{payoutStatusBadge(payout.status)}</TableCell>
-                    <TableCell className="text-right text-sm text-muted-foreground">
-                      {payout.paidAt || "—"}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Card>
-        </TabsContent>
-      </Tabs>
-
-      {/* Invoice Detail Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 md:p-6 bg-black/60 backdrop-blur-md animate-in fade-in duration-300">
-          <div className="bg-card rounded-3xl shadow-2xl max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden border border-border/50 animate-in zoom-in-95 duration-300">
-            {/* Modal Header */}
-            <div className="relative p-6 border-b border-border bg-gradient-to-br from-primary/5 via-transparent to-transparent shrink-0">
-              <div className="flex justify-between items-start">
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center shadow-inner">
-                    <Receipt className="w-6 h-6 text-primary" />
-                  </div>
-                  <div>
-                    <h2 className="text-xl font-bold tracking-tight">
-                      Invoice Details
-                    </h2>
-                    <p className="text-xs text-muted-foreground font-mono mt-0.5">
-                      #{selectedInvoice?.transaction_number}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setIsModalOpen(false)}
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-all duration-200"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            <div
-              className="p-8 overflow-y-auto custom-scrollbar"
-              data-lenis-prevent
-            >
-              {detailsLoading ? (
-                <div className="space-y-6">
-                  <Skeleton className="h-24 w-full rounded-2xl" />
-                  <div className="grid grid-cols-2 gap-6">
-                    <Skeleton className="h-20 w-full rounded-2xl" />
-                    <Skeleton className="h-20 w-full rounded-2xl" />
-                  </div>
-                  <Skeleton className="h-32 w-full rounded-2xl" />
-                </div>
-              ) : invoiceDetail ? (
-                <div className="space-y-8">
-                  {/* Primary Amount Display */}
-                  <div className="relative group overflow-hidden">
-                    <div className="absolute inset-0 bg-primary/5 group-hover:bg-primary/10 transition-colors duration-500 rounded-2xl" />
-                    <div className="relative p-8 text-center border border-primary/10 rounded-2xl">
-                      <p className="text-xs font-bold text-primary uppercase tracking-[0.2em] mb-2">
-                        Your Net Earnings
-                      </p>
-                      <h3 className="text-5xl font-black text-foreground tabular-nums">
-                        ${(invoiceDetail.net_earnings ?? 0).toFixed(2)}
-                      </h3>
-                      <div className="mt-3 flex items-center justify-center gap-2">
-                        <Badge
-                          variant="outline"
-                          className="bg-background/50 border-primary/20 text-[10px] py-0 px-2 h-5"
-                        >
-                          GROSS: ${(invoiceDetail.total_paid ?? 0).toFixed(2)}
-                        </Badge>
-                        <Badge
-                          variant="outline"
-                          className="bg-background/50 border-primary/20 text-[10px] py-0 px-2 h-5"
-                        >
-                          FEE: {invoiceDetail.commission_rate ?? 0}%
-                        </Badge>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Information Grid */}
-                  <div className="grid grid-cols-2 gap-6">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2 text-[10px] font-black text-muted-foreground uppercase tracking-widest">
-                        <Calendar className="w-3 h-3 text-primary/60" />
-                        Date Issued
-                      </div>
-                      <p className="text-sm font-semibold text-foreground bg-muted/30 p-3 rounded-xl">
-                        {new Date(invoiceDetail.created_at).toLocaleString(
-                          undefined,
-                          {
-                            dateStyle: "medium",
-                            timeStyle: "short",
-                          },
-                        )}
-                      </p>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2 text-[10px] font-black text-muted-foreground uppercase tracking-widest">
-                        <FileText className="w-3 h-3 text-primary/60" />
-                        Service
-                      </div>
-                      <div className="bg-muted/30 p-3 rounded-xl h-[46px] flex items-center">
-                        {serviceBadge(invoiceDetail.item_type as any)}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2 text-[10px] font-black text-muted-foreground uppercase tracking-widest">
-                        <CreditCard className="w-3 h-3 text-primary/60" />
-                        Reference
-                      </div>
-                      <p className="text-[11px] font-mono font-medium text-foreground bg-muted/30 p-3 rounded-xl break-all line-clamp-1">
-                        {invoiceDetail.transaction_number}
-                      </p>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2 text-[10px] font-black text-muted-foreground uppercase tracking-widest">
-                        <TrendingUp className="w-3 h-3 text-primary/60" />
-                        Client
-                      </div>
-                      <p className="text-sm font-bold text-foreground bg-muted/30 p-3 rounded-xl">
-                        @{invoiceDetail.client_username || "Unknown"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Financial Breakdown (Optional but nice) */}
-                  <div className="pt-6 border-t border-dashed border-border">
-                    <div className="bg-muted/20 rounded-2xl p-5 space-y-3">
-                      <div className="flex justify-between items-center text-sm">
-                        <span className="text-muted-foreground">
-                          Transaction Total
-                        </span>
-                        <span className="font-medium">
-                          ${(invoiceDetail.total_paid ?? 0).toFixed(2)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center text-sm">
-                        <span className="text-muted-foreground">
-                          Platform Fee ({invoiceDetail.commission_rate ?? 0}%)
-                        </span>
-                        <span className="text-destructive font-medium">
-                          -$
-                          {(
-                            (invoiceDetail.total_paid ?? 0) *
-                            ((invoiceDetail.commission_rate ?? 0) / 100)
-                          ).toFixed(2)}
-                        </span>
-                      </div>
-                      <div className="pt-3 mt-1 border-t border-border flex justify-between items-center">
-                        <span className="text-sm font-bold text-foreground">
-                          Total Net Earning
-                        </span>
-                        <span className="text-lg font-black text-primary">
-                          ${(invoiceDetail.net_earnings ?? 0).toFixed(2)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="pt-4 flex flex-col gap-3">
-                    <Button
-                      onClick={() => {
-                        const target = invoiceDetail || selectedInvoice;
-                        if (target) printNutritionistStatement(target);
-                      }}
-                      className="w-full h-14 rounded-2xl font-bold shadow-xl shadow-primary/20 group relative overflow-hidden"
-                    >
-                      <div className="absolute inset-0 bg-gradient-to-r from-primary/0 via-white/10 to-primary/0 -translate-x-full group-hover:animate-[shimmer_1.5s_infinite] transition-transform" />
-                      <Download className="w-5 h-5 mr-2 group-hover:translate-y-0.5 transition-transform" />
-                      Download Statement
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      className="w-full h-12 rounded-xl text-muted-foreground hover:text-foreground"
-                      onClick={() => setIsModalOpen(false)}
-                    >
-                      Close Details
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-center py-10">
-                  <p className="text-destructive font-medium">
-                    Failed to load detailed invoice information.
-                  </p>
-                  <Button
-                    variant="ghost"
-                    className="mt-4"
-                    onClick={() => setIsModalOpen(false)}
-                  >
-                    Back to list
-                  </Button>
-                </div>
-              )}
-            </div>
           </div>
-        </div>
-      )}
+        </CardContent>
+      </Card>
+
+      {/* Invoice Detail Dialog */}
+      <Dialog
+        open={selectedInvoice !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedInvoice(null);
+            setInvoiceDetail(null);
+          }
+        }}
+      >
+        <DialogContent
+          className="max-h-[90vh] max-w-lg overflow-y-auto"
+          data-lenis-prevent
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Receipt className="h-5 w-5 text-brand" aria-hidden="true" />
+              Earning Statement
+            </DialogTitle>
+            <DialogDescription className="font-mono text-xs">
+              #{selectedInvoice?.transaction_number}
+            </DialogDescription>
+          </DialogHeader>
+
+          {detailsLoading ? (
+            <div className="space-y-4 py-4">
+              <Skeleton className="h-24 w-full rounded-xl" />
+              <div className="grid grid-cols-2 gap-3">
+                <Skeleton className="h-16 w-full rounded-xl" />
+                <Skeleton className="h-16 w-full rounded-xl" />
+              </div>
+              <Skeleton className="h-28 w-full rounded-xl" />
+            </div>
+          ) : invoiceDetail ? (
+            <div className="space-y-5 py-2">
+              <div className="rounded-xl border border-brand/20 bg-brand/5 p-5 text-center">
+                <p className="text-xs font-semibold uppercase tracking-wider text-brand">
+                  Your Net Earnings
+                </p>
+                <p className="mt-1 text-4xl font-bold tabular-nums text-foreground">
+                  {formatCurrency(detailNet)}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-border bg-muted/30 p-3">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <Calendar className="h-3 w-3" aria-hidden="true" />
+                    Date Issued
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-foreground">
+                    {formatDateTime(invoiceDetail.created_at)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-border bg-muted/30 p-3">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <FileText className="h-3 w-3" aria-hidden="true" />
+                    Service
+                  </p>
+                  <div className="mt-1">
+                    {serviceBadge(invoiceDetail.item_type)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-muted/30 p-3">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <CreditCard className="h-3 w-3" aria-hidden="true" />
+                    Reference
+                  </p>
+                  <p className="mt-1 break-all font-mono text-xs text-foreground">
+                    {invoiceDetail.transaction_number}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-border bg-muted/30 p-3">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <User className="h-3 w-3" aria-hidden="true" />
+                    Client
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-foreground">
+                    @{invoiceDetail.client_username || "Unknown"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 rounded-xl border border-border bg-muted/20 p-4 text-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">
+                    Gross Payment
+                  </span>
+                  <span className="font-medium tabular-nums">
+                    {formatCurrency(detailGross)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">
+                    Platform Fee ({detailRate}%)
+                  </span>
+                  <span className="font-medium tabular-nums text-destructive">
+                    -{formatCurrency(detailFee)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between border-t border-border pt-2.5">
+                  <span className="font-semibold text-foreground">
+                    Net Earning
+                  </span>
+                  <span className="text-base font-bold tabular-nums text-brand">
+                    {formatCurrency(detailNet)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setSelectedInvoice(null);
+                setInvoiceDetail(null);
+              }}
+            >
+              Close
+            </Button>
+            {invoiceDetail ? (
+              <Button
+                type="button"
+                onClick={() => printNutritionistStatement(invoiceDetail)}
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download Statement
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -1,76 +1,163 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
+import {
+  AlertCircle,
+  BookOpen,
+  ChevronRight,
+  HelpCircle,
+  Mail,
+  MessageSquare,
+  Send,
+} from "lucide-react";
+import { toast } from "sonner";
 import api from "@/lib/api";
-import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/Card";
+import { BRAND_NAME, SUPPORT_EMAIL } from "@/lib/brand";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Loader2, MessageSquare, Send, HelpCircle, Mail, FileText, ExternalLink } from "lucide-react";
-import { toast } from "sonner";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { PageHeader } from "@/components/dashboard/shared/PageHeader";
 
 export default function NutritionistSupportPage() {
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const submitFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!subject || !message) return;
+    if (!subject.trim() || !message.trim()) return;
 
     setSubmitting(true);
+    setSubmitError(null);
     try {
-      await api.post("/client/feedback/", { subject, message });
-      toast.success("Support ticket submitted. Our team will review it shortly.");
+      await api.post("/client/feedback/", {
+        subject: subject.trim(),
+        message: message.trim(),
+      });
+      toast.success(
+        "Support ticket submitted. Our team will follow up by email.",
+      );
       setSubject("");
       setMessage("");
-    } catch {
-      toast.success("Support ticket saved in demo mode. Our team will still see it locally.");
-      setSubject("");
-      setMessage("");
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response
+        ?.status;
+      if (status === 403) {
+        const msg = `In-app support ticket submission is currently restricted to client accounts on the server. Please email ${SUPPORT_EMAIL} directly — your message has been kept below so you can send it in one click.`;
+        setSubmitError(msg);
+        toast.error(
+          "In-app submission is unavailable for nutritionist accounts. Please use direct email.",
+        );
+      } else {
+        const msg =
+          "We couldn't send your support ticket right now. Your message has been preserved — please try again or email us directly.";
+        setSubmitError(msg);
+        toast.error("Could not submit support ticket.");
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
-  return (
-    <div className="max-w-4xl mx-auto space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight text-foreground">Support</h1>
-        <p className="text-muted-foreground">Need help? Submit a support ticket and our team will assist you promptly.</p>
-      </div>
+  const mailtoHref = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
+    subject.trim() || `${BRAND_NAME} Nutritionist Support`,
+  )}&body=${encodeURIComponent(message.trim())}`;
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-        <Card className="md:col-span-2 shadow-sm">
+  return (
+    <div className="mx-auto max-w-4xl space-y-6 pb-10">
+      <PageHeader
+        title="Support"
+        description={`Need help with your ${BRAND_NAME} practice account, schedule, or marketplace plans? Reach out below.`}
+      />
+
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+        <Card className="border-border shadow-xs md:col-span-2">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <MessageSquare className="w-5 h-5 text-primary" /> Submit a Ticket
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <MessageSquare
+                className="h-5 w-5 text-brand"
+                aria-hidden="true"
+              />
+              Submit a Support Ticket
             </CardTitle>
-            <CardDescription className="text-muted-foreground">Describe your issue and our team will get back to you via your registered email.</CardDescription>
+            <CardDescription>
+              Describe your issue and our team will reply to your registered
+              email address.
+            </CardDescription>
           </CardHeader>
           <CardContent>
+            {submitError ? (
+              <div
+                role="alert"
+                className="mb-5 flex flex-col gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <p className="leading-relaxed">{submitError}</p>
+                </div>
+                <div>
+                  <Button asChild size="sm" variant="outline">
+                    <a href={mailtoHref}>
+                      <Mail className="h-4 w-4" aria-hidden="true" />
+                      Send via Email ({SUPPORT_EMAIL})
+                    </a>
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
             <form onSubmit={submitFeedback} className="space-y-4">
               <div className="space-y-2">
-                <label className="text-sm font-medium text-foreground">Subject / Topic</label>
+                <Label htmlFor="nutritionist-support-subject">
+                  Subject / Topic
+                </Label>
                 <Input
+                  id="nutritionist-support-subject"
                   required
                   value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  placeholder="e.g. Account issue, Payment problem"
-                  className="bg-background border-border"
+                  onChange={(e) => {
+                    setSubject(e.target.value);
+                    if (submitError) setSubmitError(null);
+                  }}
+                  placeholder="e.g. Plan approval question, Schedule issue"
                 />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium text-foreground">Message Body</label>
-                <textarea
+                <Label htmlFor="nutritionist-support-message">Message</Label>
+                <Textarea
+                  id="nutritionist-support-message"
                   required
+                  rows={6}
                   value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Describe your request in detail..."
-                  className="w-full min-h-[180px] p-3 text-sm rounded-md border border-border bg-background text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onChange={(e) => {
+                    setMessage(e.target.value);
+                    if (submitError) setSubmitError(null);
+                  }}
+                  placeholder="Share relevant details so we can help quickly..."
                 />
               </div>
-              <Button type="submit" disabled={submitting || !subject || !message} className="w-full py-6">
-                {submitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
+              <Button
+                type="submit"
+                disabled={submitting || !subject.trim() || !message.trim()}
+                isLoading={submitting}
+                className="w-full"
+              >
+                {!submitting ? (
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                ) : null}
                 Submit Support Ticket
               </Button>
             </form>
@@ -78,32 +165,62 @@ export default function NutritionistSupportPage() {
         </Card>
 
         <div className="space-y-4">
-          <Card className="shadow-sm">
-            <CardContent className="p-6 space-y-4">
-              <h3 className="text-sm font-semibold text-foreground uppercase tracking-wider flex items-center gap-2">
-                <HelpCircle className="w-4 h-4 text-primary" /> Quick Help
-              </h3>
-              <div className="space-y-3">
-                <a href="#" className="flex items-center gap-3 p-3 rounded-lg bg-muted/50 border border-border hover:border-primary/50 transition-colors group">
-                  <FileText className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
-                  <span className="text-sm text-foreground group-hover:text-primary transition-colors">FAQ & Knowledge Base</span>
-                  <ExternalLink className="w-3.5 h-3.5 text-muted-foreground/60 ml-auto shrink-0" />
-                </a>
-                <a href="#" className="flex items-center gap-3 p-3 rounded-lg bg-muted/50 border border-border hover:border-primary/50 transition-colors group">
-                  <FileText className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
-                  <span className="text-sm text-foreground group-hover:text-primary transition-colors">Platform Docs</span>
-                  <ExternalLink className="w-3.5 h-3.5 text-muted-foreground/60 ml-auto shrink-0" />
-                </a>
+          <Card className="border-border shadow-xs">
+            <CardContent className="space-y-3 p-5">
+              <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <HelpCircle className="h-4 w-4 text-brand" aria-hidden="true" />
+                Quick Links
+              </h2>
+              <div className="space-y-2">
+                <Link
+                  href="/faq"
+                  className="group flex items-center gap-3 rounded-xl border border-border bg-muted/30 p-3 text-sm transition-colors hover:border-brand/40 hover:bg-muted/60"
+                >
+                  <BookOpen
+                    className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-brand"
+                    aria-hidden="true"
+                  />
+                  <span className="font-medium text-foreground">
+                    FAQ &amp; Help Center
+                  </span>
+                  <ChevronRight
+                    className="ml-auto h-4 w-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                </Link>
+                <Link
+                  href="/services"
+                  className="group flex items-center gap-3 rounded-xl border border-border bg-muted/30 p-3 text-sm transition-colors hover:border-brand/40 hover:bg-muted/60"
+                >
+                  <BookOpen
+                    className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-brand"
+                    aria-hidden="true"
+                  />
+                  <span className="font-medium text-foreground">
+                    {BRAND_NAME} Services Guide
+                  </span>
+                  <ChevronRight
+                    className="ml-auto h-4 w-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                </Link>
               </div>
             </CardContent>
           </Card>
 
-          <Card className="shadow-sm">
-            <CardContent className="p-6 text-center space-y-3">
-              <Mail className="w-8 h-8 text-primary mx-auto" />
-              <p className="text-sm text-muted-foreground">Or email us directly:</p>
-              <a href="mailto:support@nutriplatform.com" className="text-primary font-medium hover:underline text-sm">
-                support@nutriplatform.com
+          <Card className="border-border shadow-xs">
+            <CardContent className="space-y-2.5 p-5 text-center">
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-brand/10 text-brand">
+                <Mail className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Prefer direct email?
+              </p>
+              <a
+                href={`mailto:${SUPPORT_EMAIL}`}
+                className="block break-all text-sm font-semibold text-brand hover:underline"
+              >
+                {SUPPORT_EMAIL}
               </a>
             </CardContent>
           </Card>
@@ -112,4 +229,3 @@ export default function NutritionistSupportPage() {
     </div>
   );
 }
-
