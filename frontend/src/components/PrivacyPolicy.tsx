@@ -2,23 +2,32 @@
 
 import React, { useEffect, useState } from "react";
 import {
-  CheckCircle,
+  CheckCircle2,
   Cpu,
+  Database,
   Eye,
   FileEdit,
-  Trash2,
-  ShieldCheck,
-  Database,
   LayoutGrid,
+  ShieldCheck,
+  Trash2,
 } from "lucide-react";
+import { BRAND_NAME, PRIVACY_EMAIL } from "@/lib/brand";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Button } from "@/components/ui/Button";
 
-const navLinks = [
+const NAV_LINKS = [
   { id: "overview", label: "01 Overview" },
-  { id: "taxonomy", label: "02 Taxonomy" },
-  { id: "utility", label: "03 Utility" },
-  { id: "governance", label: "04 Neural Governance" },
-  { id: "sovereignty", label: "05 Sovereignty" },
-  { id: "agency", label: "06 Agency" },
+  { id: "taxonomy", label: "02 Information Collected" },
+  { id: "utility", label: "03 How We Use Data" },
+  { id: "governance", label: "04 AI & Food Images" },
+  { id: "sovereignty", label: "05 Sharing & Security" },
+  { id: "agency", label: "06 Your Rights" },
   { id: "contact", label: "07 Contact" },
 ];
 
@@ -40,7 +49,7 @@ export default function PrivacyPolicy() {
       },
     );
 
-    const sections = document.querySelectorAll("section[id]");
+    const sections = document.querySelectorAll("article section[id]");
     sections.forEach((section) => observer.observe(section));
 
     return () => {
@@ -48,389 +57,379 @@ export default function PrivacyPolicy() {
     };
   }, []);
 
-  const scrollToSection = (
-    e: React.MouseEvent<HTMLAnchorElement>,
-    id: string,
-  ) => {
-    e.preventDefault();
+  const jumpToSection = (id: string) => {
+    setActiveSection(id);
     const element = document.getElementById(id);
     if (element) {
-      const y = element.getBoundingClientRect().top + window.scrollY - 120;
-      window.scrollTo({ top: y, behavior: "smooth" });
+      element.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
 
   return (
-    <main className="pt-24 md:pt-48 pb-32 px-8 md:px-24 max-w-7xl mx-auto selection:bg-[#3DDC97]/30 min-h-screen text-card-foreground">
-      {/* Header Section */}
-      <header className="max-w-4xl mb-32">
-        <div className="text-[#3DDC97] uppercase tracking-[0.3em] text-sm mb-6 font-semibold">
+    <div className="mx-auto max-w-6xl bg-background px-6 pt-28 pb-24 text-foreground">
+      {/* Header */}
+      <header className="mb-14 max-w-3xl space-y-5">
+        <p className="text-xs font-semibold uppercase tracking-widest text-brand">
           Data Protection Framework
-        </div>
-        <h1 className="text-6xl md:text-8xl font-bold tracking-tighter leading-tight mb-12">
-          Privacy <span className="text-[#3DDC97]">Policy</span>
-        </h1>
-        <p className="text-[#c0c8c8] text-xl md:text-2xl font-light leading-relaxed max-w-2xl">
-          Explaining the collection, processing, and protection of information
-          within the SVMB dietary assessment ecosystem.
         </p>
-        <div className="mt-12 flex items-center gap-4 text-xs font-semibold uppercase tracking-widest text-[#c0c8c8]/60">
-          <span>Official Release</span>
-          <span className="w-8 h-px bg-[#414848]"></span>
-          <span className="text-card-foreground">April 2026</span>
+        <h1 className="font-display text-4xl font-bold tracking-tight text-foreground sm:text-5xl lg:text-6xl">
+          Privacy <span className="text-brand">Policy</span>
+        </h1>
+        <p className="text-base leading-relaxed text-muted-foreground sm:text-lg">
+          How {BRAND_NAME} collects, processes, and safeguards personal and
+          health-related information across our dietary assessment platform.
+        </p>
+        <div className="flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <span>Effective</span>
+          <span className="h-px w-6 bg-border" aria-hidden="true" />
+          <span className="text-foreground">April 2026</span>
         </div>
       </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-16 md:gap-24">
-        {/* Sticky Sidebar Navigation */}
-        <aside className="hidden md:block md:col-span-3 sticky top-48 self-start">
-          <nav className="flex flex-col gap-6 text-xs uppercase tracking-widest border-l border-[#414848] pl-6 font-semibold">
-            {navLinks.map((link) => (
-              <a
-                key={link.id}
-                href={`#${link.id}`}
-                onClick={(e) => scrollToSection(e, link.id)}
-                className={`transition-all duration-300 ${
-                  activeSection === link.id
-                    ? "text-[#3DDC97] font-bold scale-105 origin-left"
-                    : "text-[#c0c8c8]/60 hover:text-[#3DDC97]"
-                }`}
-              >
+      {/* Mobile TOC Selector */}
+      <div className="mb-8 md:hidden">
+        <label
+          htmlFor="privacy-toc-mobile"
+          className="mb-2 block text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+        >
+          Jump to section
+        </label>
+        <Select value={activeSection} onValueChange={jumpToSection}>
+          <SelectTrigger id="privacy-toc-mobile" className="w-full bg-card">
+            <SelectValue placeholder="Select a section" />
+          </SelectTrigger>
+          <SelectContent>
+            {NAV_LINKS.map((link) => (
+              <SelectItem key={link.id} value={link.id}>
                 {link.label}
-              </a>
+              </SelectItem>
             ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="grid grid-cols-1 gap-12 md:grid-cols-12">
+        {/* Desktop Sticky TOC */}
+        <aside className="hidden md:col-span-3 md:block">
+          <nav
+            aria-label="Privacy policy sections"
+            className="sticky top-28 flex flex-col gap-3 border-l border-border pl-4"
+          >
+            {NAV_LINKS.map((link) => {
+              const isActive = activeSection === link.id;
+              return (
+                <a
+                  key={link.id}
+                  href={`#${link.id}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    jumpToSection(link.id);
+                  }}
+                  aria-current={isActive ? "location" : undefined}
+                  className={`text-xs font-semibold uppercase tracking-wider transition-colors ${
+                    isActive
+                      ? "text-brand"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {link.label}
+                </a>
+              );
+            })}
           </nav>
         </aside>
 
-        {/* Main Content Articles */}
-        <article className="md:col-span-9 max-w-3xl space-y-32">
-          {/* 01 Overview — Introduction */}
-          <section className="scroll-mt-48" id="overview">
-            <div className="flex flex-col gap-8">
-              <div className="text-xs text-[#3DDC97]/60 uppercase tracking-widest font-semibold">
-                01 / Introduction
-              </div>
-              <h2 className="text-3xl font-bold">Overview</h2>
-              <div className="text-lg text-[#c0c8c8] leading-relaxed space-y-6">
-                <p>
-                  At SVMB, we consider personal health data to be deeply
-                  sensitive and fundamentally sovereign. This Privacy Policy
-                  explains how we collect, process, and protect information
-                  entrusted to us within the context of personalized dietary
-                  assessment and AI-assisted calorie tracking.
-                </p>
-                <p>
-                  By using our services, you agree to the data practices
-                  described in this document. We do not sell personal data. We
-                  do not engage in invasive advertising or behavioral profiling.
-                  All data processing exists solely to support nutrition
-                  guidance, health awareness, and system reliability.
-                </p>
-              </div>
+        {/* Sections */}
+        <article className="max-w-3xl space-y-16 md:col-span-9">
+          {/* 01 Overview */}
+          <section id="overview" className="scroll-mt-28 space-y-4">
+            <p className="text-xs font-semibold uppercase tracking-widest text-brand">
+              01 / Introduction
+            </p>
+            <h2 className="font-display text-2xl font-bold text-foreground sm:text-3xl">
+              Overview
+            </h2>
+            <div className="space-y-4 text-base leading-relaxed text-muted-foreground">
+              <p>
+                At {BRAND_NAME}, we treat personal health information as deeply
+                sensitive. This Privacy Policy explains how we collect, use, and
+                protect information entrusted to us for personalized nutrition
+                consultations, meal plans, and AI-assisted calorie tracking.
+              </p>
+              <p>
+                By using {BRAND_NAME}, you agree to the practices described in
+                this document. We do not sell personal data, and we do not run
+                third-party behavioral advertising. Data is processed solely to
+                deliver nutrition guidance, account features, and platform
+                reliability.
+              </p>
             </div>
           </section>
 
-          {/* 02 Taxonomy — Information We Collect */}
-          <section className="scroll-mt-48" id="taxonomy">
-            <div className="flex flex-col gap-8">
-              <div className="text-xs text-[#3DDC97]/60 uppercase tracking-widest font-semibold">
+          {/* 02 Information Collected */}
+          <section id="taxonomy" className="scroll-mt-28 space-y-6">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-widest text-brand">
                 02 / Data Classification
-              </div>
-              <h2 className="text-3xl font-bold">Taxonomy</h2>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
-                <div className="group p-6 bg-accent rounded-xl border border-[#414848] transition-colors hover:bg-[#1c5a64]">
-                  <h3 className="text-[#3DDC97] text-sm uppercase tracking-wider mb-3 font-semibold">
-                    Personal Data
-                  </h3>
-                  <p className="text-[#c0c8c8] text-sm leading-relaxed">
-                    Basic identity information such as full name, email address,
-                    age, gender, and account credentials required for secure
-                    access, communication, and personalized follow-up.
-                  </p>
-                </div>
-                <div className="group p-6 bg-accent rounded-xl border border-[#414848] transition-colors hover:bg-[#1c5a64]">
-                  <h3 className="text-[#3DDC97] text-sm uppercase tracking-wider mb-3 font-semibold">
-                    Health & Lifestyle Data
-                  </h3>
-                  <p className="text-[#c0c8c8] text-sm leading-relaxed">
-                    User-provided health indicators including height, weight,
-                    activity level, dietary preferences, medical conditions
-                    (when disclosed), and wellness goals used to personalize
-                    nutrition guidance.
-                  </p>
-                </div>
-                <div className="group p-6 bg-accent rounded-xl border border-[#414848] transition-colors hover:bg-[#1c5a64]">
-                  <h3 className="text-[#3DDC97] text-sm uppercase tracking-wider mb-3 font-semibold">
-                    AI & Food Images
-                  </h3>
-                  <p className="text-[#c0c8c8] text-sm leading-relaxed">
-                    Meal images voluntarily uploaded for AI-assisted food
-                    recognition and calorie estimation. Images are processed
-                    temporarily and are not stored beyond the analysis
-                    lifecycle.
-                  </p>
-                </div>
-                <div className="group p-6 bg-accent rounded-xl border border-[#414848] transition-colors hover:bg-[#1c5a64]">
-                  <h3 className="text-[#3DDC97] text-sm uppercase tracking-wider mb-3 font-semibold">
-                    Technical Metadata
-                  </h3>
-                  <p className="text-[#c0c8c8] text-sm leading-relaxed">
-                    Device information, IP address, session identifiers, and
-                    usage logs required for security, fraud prevention, system
-                    diagnostics, and service optimization.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* 03 Utility — How We Use Information */}
-          <section className="scroll-mt-48" id="utility">
-            <div className="flex flex-col gap-8">
-              <div className="text-xs text-[#3DDC97]/60 uppercase tracking-widest font-semibold">
-                03 / Purpose
-              </div>
-              <h2 className="text-3xl font-bold">Utility</h2>
-
-              <ul className="space-y-5 mt-4 text-[#c0c8c8] leading-relaxed">
-                <li className="flex gap-4 items-start">
-                  <CheckCircle
-                    className="text-[#3DDC97] mt-1 shrink-0"
-                    size={20}
-                  />
-                  <span>
-                    To deliver personalized dietary recommendations, nutrition
-                    plans, and calorie tracking features.
-                  </span>
-                </li>
-                <li className="flex gap-4 items-start">
-                  <CheckCircle
-                    className="text-[#3DDC97] mt-1 shrink-0"
-                    size={20}
-                  />
-                  <span>
-                    To operate and maintain AI-assisted food recognition and
-                    estimation services.
-                  </span>
-                </li>
-                <li className="flex gap-4 items-start">
-                  <CheckCircle
-                    className="text-[#3DDC97] mt-1 shrink-0"
-                    size={20}
-                  />
-                  <span>
-                    To manage user accounts, subscriptions, and secure access.
-                  </span>
-                </li>
-                <li className="flex gap-4 items-start">
-                  <CheckCircle
-                    className="text-[#3DDC97] mt-1 shrink-0"
-                    size={20}
-                  />
-                  <span>
-                    To support communication between users, nutritionists, and
-                    administrators.
-                  </span>
-                </li>
-                <li className="flex gap-4 items-start">
-                  <CheckCircle
-                    className="text-[#3DDC97] mt-1 shrink-0"
-                    size={20}
-                  />
-                  <span>
-                    To improve platform accuracy, usability, and overall service
-                    quality.
-                  </span>
-                </li>
-              </ul>
-            </div>
-          </section>
-
-          {/* 04 Neural Governance — AI Disclaimer */}
-          <section className="scroll-mt-48" id="governance">
-            <div className="relative p-12 bg-accent rounded-xl overflow-hidden group border border-[#414848] shadow-lg">
-              <div className="absolute top-0 right-0 p-8 opacity-5 group-hover:opacity-10 transition-opacity duration-500">
-                <Cpu className="text-[#3DDC97]" size={160} />
-              </div>
-              <div className="relative z-10 flex flex-col gap-8">
-                <div className="text-xs text-[#3DDC97] uppercase tracking-widest font-semibold">
-                  04 / AI Ethics
-                </div>
-                <h2 className="text-3xl font-bold">Neural Governance</h2>
-
-                <div className="text-lg text-[#c0c8c8] leading-relaxed space-y-6">
-                  <p>
-                    This platform uses artificial intelligence, including
-                    computer vision and machine learning models, to assist users
-                    in estimating meal calories and understanding food
-                    composition. AI results are provided for educational and
-                    self-monitoring purposes only and should not be interpreted
-                    as medical diagnoses.
-                  </p>
-                  <p>
-                    Calorie estimations are inherently approximate and may vary
-                    based on image quality, portion size, and food preparation.
-                  </p>
-                  <div className="p-6 bg-[#3DDC97]/10 border-l-2 border-[#3DDC97] rounded-r-lg text-card-foreground font-medium">
-                    Personal health data and meal images are never used to train
-                    public or third-party AI models. All processing remains
-                    confined to this platform’s controlled environment.
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* 05 Sovereignty — Data Sharing & Storage */}
-          <section className="scroll-mt-48" id="sovereignty">
-            <div className="flex flex-col gap-8">
-              <div className="text-xs text-[#3DDC97]/60 uppercase tracking-widest font-semibold">
-                05 / Security
-              </div>
-              <h2 className="text-3xl font-bold">Sovereignty</h2>
-              <p className="text-[#c0c8c8] leading-relaxed">
-                We do not sell or commercialize personal or health data.
-                Information is shared only when strictly necessary to operate
-                the platform or comply with legal obligations.
               </p>
-
-              <div className="bg-accent p-8 rounded-xl border border-[#414848] space-y-6 text-[#c0c8c8]">
-                <div className="flex gap-4">
-                  <LayoutGrid className="text-[#3DDC97] shrink-0" size={24} />
-                  <div>
-                    <strong className="text-card-foreground block mb-1">
-                      Service Providers
-                    </strong>
-                    <p className="text-sm">
-                      Secure cloud infrastructure, payment processors, and
-                      analytics services operating under strict confidentiality
-                      agreements.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex gap-4">
-                  <ShieldCheck className="text-[#3DDC97] shrink-0" size={24} />
-                  <div>
-                    <strong className="text-card-foreground block mb-1">
-                      Legal Compliance
-                    </strong>
-                    <p className="text-sm">
-                      Disclosure only when required by applicable laws or
-                      regulatory authorities.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex gap-4">
-                  <Database className="text-[#3DDC97] shrink-0" size={24} />
-                  <div>
-                    <strong className="text-card-foreground block mb-1">
-                      Security
-                    </strong>
-                    <p className="text-sm">
-                      All sensitive data is encrypted in transit and at rest
-                      using industry-standard security practices.
-                    </p>
-                  </div>
-                </div>
-              </div>
+              <h2 className="font-display text-2xl font-bold text-foreground sm:text-3xl">
+                Information We Collect
+              </h2>
             </div>
-          </section>
 
-          {/* 06 Agency — User Rights & Retention */}
-          <section className="scroll-mt-48" id="agency">
-            <div className="flex flex-col gap-8">
-              <div className="text-xs text-[#3DDC97]/60 uppercase tracking-widest font-semibold">
-                06 / Control
-              </div>
-              <h2 className="text-3xl font-bold">Agency</h2>
-              <p className="text-[#c0c8c8] leading-relaxed">
-                Depending on your jurisdiction, you have the right to control
-                your personal data and how it is processed.
-              </p>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-2">
-                <div className="flex flex-col items-center justify-center p-8 bg-accent rounded-xl text-center border border-[#414848] hover:bg-[#1c5a64] transition-colors cursor-pointer group">
-                  <Eye
-                    className="text-[#3DDC97] mb-4 group-hover:scale-110 transition-transform"
-                    size={32}
-                  />
-                  <span className="text-sm uppercase tracking-wider font-semibold text-card-foreground">
-                    Access
-                  </span>
-                  <p className="text-[10px] text-[#c0c8c8]/60 mt-2">
-                    Request copies of health data
-                  </p>
-                </div>
-                <div className="flex flex-col items-center justify-center p-8 bg-accent rounded-xl text-center border border-[#414848] hover:bg-[#1c5a64] transition-colors cursor-pointer group">
-                  <FileEdit
-                    className="text-[#3DDC97] mb-4 group-hover:scale-110 transition-transform"
-                    size={32}
-                  />
-                  <span className="text-sm uppercase tracking-wider font-semibold text-card-foreground">
-                    Correction
-                  </span>
-                  <p className="text-[10px] text-[#c0c8c8]/60 mt-2">
-                    Update inaccurate info
-                  </p>
-                </div>
-                <div className="flex flex-col items-center justify-center p-8 bg-accent rounded-xl text-center border border-[#414848] hover:bg-[#1c5a64] transition-colors cursor-pointer group">
-                  <Trash2
-                    className="text-[#3DDC97] mb-4 group-hover:scale-110 transition-transform"
-                    size={32}
-                  />
-                  <span className="text-sm uppercase tracking-wider font-semibold text-card-foreground">
-                    Deletion
-                  </span>
-                  <p className="text-[10px] text-[#c0c8c8]/60 mt-2">
-                    Request account removal
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-8 space-y-10">
-                <div>
-                  <h3 className="text-xl font-bold mb-3">Cookies & Tracking</h3>
-                  <p className="text-[#c0c8c8] text-sm leading-relaxed">
-                    We use essential cookies only to maintain secure sessions
-                    and core platform functionality. No third-party advertising
-                    or tracking cookies are used.
-                  </p>
-                </div>
-                <div>
-                  <h3 className="text-xl font-bold mb-3">Children’s Privacy</h3>
-                  <p className="text-[#c0c8c8] text-sm leading-relaxed">
-                    This platform is not intended for individuals under the age
-                    of 18. We do not knowingly collect personal or health data
-                    from minors.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* 07 Contact — Contact Inquiries */}
-          <section className="scroll-mt-48" id="contact">
-            <div className="bg-accent p-12 rounded-xl border border-[#3DDC97]/20 shadow-2xl">
-              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-8">
-                <div className="space-y-4">
-                  <h2 className="text-3xl font-bold">Contact Inquiries</h2>
-                  <p className="text-[#c0c8c8] max-w-sm">
-                    For privacy questions, data access requests, or concerns
-                    related to personal health information, please contact us.
-                  </p>
-                </div>
-                <a
-                  href="mailto:privacy@svmb-app.com"
-                  className="px-8 py-4 bg-[#3DDC97] text-[#082E35] text-xs uppercase tracking-widest rounded-sm hover:brightness-110 transition-all font-bold"
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {[
+                {
+                  title: "Personal & Account Data",
+                  body: "Name, email address, age, gender, and credentials required for secure authentication, billing receipts, and consultation follow-up.",
+                },
+                {
+                  title: "Health & Lifestyle Profile",
+                  body: "Height, weight, activity level, dietary preferences, wellness goals, and disclosed health conditions used to personalize nutrition guidance.",
+                },
+                {
+                  title: "Meal Photos for AI Analysis",
+                  body: "Meal images voluntarily uploaded for AI food recognition and calorie estimation. Images are processed for analysis and kept under strict access controls.",
+                },
+                {
+                  title: "Technical Metadata",
+                  body: "Session identifiers, device/browser details, IP address, and operational logs required for security, abuse prevention, and diagnostics.",
+                },
+              ].map((card) => (
+                <div
+                  key={card.title}
+                  className="rounded-xl border border-border bg-card p-5 space-y-2"
                 >
-                  privacy@svmb-app.com
-                </a>
+                  <h3 className="text-sm font-semibold uppercase tracking-wider text-brand">
+                    {card.title}
+                  </h3>
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {card.body}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* 03 How We Use Information */}
+          <section id="utility" className="scroll-mt-28 space-y-5">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-widest text-brand">
+                03 / Purpose
+              </p>
+              <h2 className="font-display text-2xl font-bold text-foreground sm:text-3xl">
+                How We Use Information
+              </h2>
+            </div>
+
+            <ul className="space-y-3.5 text-sm leading-relaxed text-muted-foreground sm:text-base">
+              {[
+                "Deliver personalized dietary plans, consultations, and daily calorie tracking features.",
+                "Operate and maintain AI-assisted food recognition and macronutrient estimation.",
+                "Manage accounts, subscriptions, payments, and nutritionist credential verification.",
+                "Support communication between clients, certified nutritionists, and platform support.",
+                "Maintain security, prevent abuse, and improve platform reliability.",
+              ].map((item) => (
+                <li key={item} className="flex items-start gap-3">
+                  <CheckCircle2
+                    className="mt-0.5 h-5 w-5 shrink-0 text-brand"
+                    aria-hidden="true"
+                  />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {/* 04 AI Governance */}
+          <section id="governance" className="scroll-mt-28">
+            <div className="rounded-2xl border border-border bg-card p-6 sm:p-8 space-y-5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-brand">
+                  <Cpu className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-widest text-brand">
+                    04 / AI Governance
+                  </p>
+                  <h2 className="font-display text-2xl font-bold text-card-foreground">
+                    AI & Food Image Processing
+                  </h2>
+                </div>
               </div>
+
+              <div className="space-y-4 text-sm leading-relaxed text-muted-foreground sm:text-base">
+                <p>
+                  {BRAND_NAME} uses computer vision and machine learning models
+                  to help estimate meal calories and macronutrients. AI results
+                  are intended for everyday awareness and self-monitoring — not
+                  medical diagnosis.
+                </p>
+                <p>
+                  Calorie estimates are approximate and can vary based on image
+                  lighting, portion size, and preparation methods.
+                </p>
+                <div className="rounded-xl border border-brand/25 bg-brand/5 p-4 text-sm font-medium text-foreground">
+                  Personal health records and uploaded meal photos are never
+                  sold or used to train public third-party advertising models.
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 05 Sharing & Security */}
+          <section id="sovereignty" className="scroll-mt-28 space-y-5">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-widest text-brand">
+                05 / Security
+              </p>
+              <h2 className="font-display text-2xl font-bold text-foreground sm:text-3xl">
+                Data Sharing & Security
+              </h2>
+            </div>
+
+            <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+              We do not sell or commercialize personal or health data.
+              Information is shared only when strictly required to operate{" "}
+              {BRAND_NAME} or comply with applicable law.
+            </p>
+
+            <div className="space-y-4 rounded-xl border border-border bg-card p-6">
+              {[
+                {
+                  icon: LayoutGrid,
+                  title: "Infrastructure & Payment Providers",
+                  body: "Cloud hosting and payment processors (such as Stripe) operating under strict confidentiality and security obligations.",
+                },
+                {
+                  icon: ShieldCheck,
+                  title: "Legal Compliance",
+                  body: "Disclosure only when required by applicable laws, court orders, or regulatory obligations.",
+                },
+                {
+                  icon: Database,
+                  title: "Encryption & Access Controls",
+                  body: "Data is protected in transit with HTTPS and guarded by role-based access controls and HttpOnly session cookies.",
+                },
+              ].map((row) => {
+                const Icon = row.icon;
+                return (
+                  <div key={row.title} className="flex items-start gap-3.5">
+                    <Icon
+                      className="mt-0.5 h-5 w-5 shrink-0 text-brand"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <h3 className="text-sm font-semibold text-card-foreground">
+                        {row.title}
+                      </h3>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {row.body}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 06 Your Rights */}
+          <section id="agency" className="scroll-mt-28 space-y-6">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-widest text-brand">
+                06 / Your Control
+              </p>
+              <h2 className="font-display text-2xl font-bold text-foreground sm:text-3xl">
+                Your Privacy Rights
+              </h2>
+            </div>
+
+            <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+              Depending on your jurisdiction, you may request the following
+              actions regarding your personal data:
+            </p>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {[
+                {
+                  icon: Eye,
+                  title: "Access",
+                  desc: "Request a copy of the personal and health data stored on your account.",
+                },
+                {
+                  icon: FileEdit,
+                  title: "Correction",
+                  desc: "Update inaccurate profile metrics directly in settings or by request.",
+                },
+                {
+                  icon: Trash2,
+                  title: "Deletion",
+                  desc: "Request removal of your account and associated personal data.",
+                },
+              ].map((right) => {
+                const Icon = right.icon;
+                return (
+                  <div
+                    key={right.title}
+                    className="rounded-xl border border-border bg-card p-5 text-center space-y-2"
+                  >
+                    <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-brand">
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <h3 className="text-sm font-semibold uppercase tracking-wider text-card-foreground">
+                      {right.title}
+                    </h3>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {right.desc}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-5 pt-2">
+              <div>
+                <h3 className="text-lg font-semibold text-foreground">
+                  Cookies & Sessions
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  {BRAND_NAME} uses essential cookies only to maintain secure
+                  authenticated sessions and core functionality. No third-party
+                  advertising cookies are set.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-lg font-semibold text-foreground">
+                  Age Eligibility
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  {BRAND_NAME} is not intended for children. We do not knowingly
+                  collect personal or health data from minors without proper
+                  consent.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* 07 Contact */}
+          <section id="contact" className="scroll-mt-28">
+            <div className="flex flex-col gap-6 rounded-2xl border border-border bg-card p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+              <div className="space-y-2">
+                <h2 className="font-display text-2xl font-bold text-card-foreground">
+                  Privacy Inquiries
+                </h2>
+                <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
+                  For privacy questions, data access requests, or deletion
+                  inquiries, contact our privacy team directly.
+                </p>
+              </div>
+              <Button asChild className="shrink-0">
+                <a href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</a>
+              </Button>
             </div>
           </section>
         </article>
       </div>
-    </main>
+    </div>
   );
 }

@@ -1,36 +1,46 @@
 "use client";
 
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
-  Users,
-  MessageSquare,
-  Calendar,
-  Clock,
-  Trash2,
-  Loader2,
-  Send,
-  X,
-  ImageIcon,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Loader2,
+  LogIn,
+  MessageSquare,
+  Send,
+  Trash2,
   User,
+  Users,
 } from "lucide-react";
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { toast } from "sonner";
 import {
-  getCommunityPosts,
-  deleteCommunityPost,
-  postComment,
-  CommunityPost,
   CommunityComment,
+  CommunityPost,
+  deleteCommunityPost,
+  getCommunityPosts,
+  postComment,
   resolveApiUrl,
 } from "@/lib/api";
+import { postCreateCommunityPost } from "@/lib/client/service";
+import { CurrentProfileIdentity, getProfileIdentity } from "@/lib/profile";
+import { buildLoginRedirectUrl } from "@/lib/auth";
+import { formatDate } from "@/lib/formatters";
+import { Button } from "@/components/ui/Button";
+import { Textarea } from "@/components/ui/textarea";
 import {
-  postCreateCommunityPost,
-  getClientOwnPosts,
-} from "@/lib/client/service";
-import { getProfileIdentity, CurrentProfileIdentity } from "@/lib/profile";
-import { toast } from "sonner";
-
-// ─── User Profile Modal ───────────────────────────────────────────────────────
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { FileUploadDropzone } from "@/components/ui/FileUploadDropzone";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { BRAND_NAME } from "@/lib/brand";
 
 interface UserStats {
   username: string;
@@ -39,80 +49,48 @@ interface UserStats {
   lastActive: string | null;
 }
 
-function UserProfileModal({
-  user,
-  onClose,
-}: {
-  user: UserStats;
-  onClose: () => void;
-}) {
-  const avatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(user.username)}&background=random&size=128`;
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "rgba(0,0,0,0.5)" }}
-      onClick={onClose}
-    >
-      <div
-        className="bg-card border border-border rounded-2xl shadow-xl w-full max-w-sm p-6 relative"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <X className="w-5 h-5" />
-        </button>
-
-        <div className="flex flex-col items-center gap-4 text-center">
-          <img
-            src={avatarUrl}
-            alt={user.username}
-            className="w-20 h-20 rounded-full border-2 border-border shadow-sm"
-          />
-          <div>
-            <p className="text-lg font-bold text-foreground">{user.username}</p>
-            <p className="text-xs text-muted-foreground">Community Member</p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 w-full mt-2">
-            <div className="bg-muted/50 rounded-xl p-3 border border-border">
-              <p className="text-2xl font-bold text-foreground">
-                {user.postCount}
-              </p>
-              <p className="text-xs text-muted-foreground font-medium">Posts</p>
-            </div>
-            <div className="bg-muted/50 rounded-xl p-3 border border-border">
-              <p className="text-2xl font-bold text-foreground">
-                {user.commentCount}
-              </p>
-              <p className="text-xs text-muted-foreground font-medium">
-                Comments
-              </p>
-            </div>
-          </div>
-
-          {user.lastActive && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Clock className="w-3.5 h-3.5" />
-              <span>
-                Last active{" "}
-                {new Date(user.lastActive).toLocaleDateString("en-US", {
-                  year: "numeric",
-                  month: "short",
-                  day: "numeric",
-                })}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-// ─── Clickable User Avatar / Name ─────────────────────────────────────────────
+function AvatarBadge({
+  name,
+  src,
+  size = "md",
+}: {
+  name: string;
+  src?: string | null;
+  size?: "sm" | "md" | "lg";
+}) {
+  const dims =
+    size === "lg"
+      ? "h-16 w-16 text-lg"
+      : size === "sm"
+        ? "h-7 w-7 text-[11px]"
+        : "h-9 w-9 text-xs";
+
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        className={`${dims} shrink-0 rounded-full border border-border object-cover`}
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className={`${dims} inline-flex shrink-0 items-center justify-center rounded-full border border-border bg-accent font-semibold text-brand`}
+    >
+      {getInitials(name)}
+    </span>
+  );
+}
 
 function UserChip({
   username,
@@ -121,41 +99,36 @@ function UserChip({
   username: string;
   onClick: () => void;
 }) {
-  const avatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(username)}&background=random&size=64`;
   return (
     <button
+      type="button"
       onClick={onClick}
-      className="flex items-center gap-2 group focus:outline-none"
+      className="group flex items-center gap-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <img
-        src={avatarUrl}
-        alt={username}
-        className="w-8 h-8 rounded-full border border-border shrink-0 group-hover:ring-2 group-hover:ring-primary transition-all"
-      />
-      <span className="font-semibold text-foreground text-sm group-hover:text-primary transition-colors">
+      <AvatarBadge name={username} size="md" />
+      <span className="text-sm font-semibold text-foreground transition-colors group-hover:text-brand">
         {username}
       </span>
     </button>
   );
 }
 
-// ─── Main Component ───────────────────────────────────────────────────────────
-
 export default function CommunityComponent() {
   const [allPosts, setAllPosts] = useState<CommunityPost[]>([]);
   const [loading, setLoading] = useState(true);
-  const [currentUser, setCurrentUser] = useState<CurrentProfileIdentity | null>(
-    null,
-  );
+  const [error, setError] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] =
+    useState<CurrentProfileIdentity | null>(null);
   const [sortBy, setSortBy] = useState<"recent" | "oldest">("recent");
 
   // New post
   const [newPostText, setNewPostText] = useState("");
   const [newPostImage, setNewPostImage] = useState<File | null>(null);
-  const [newPostImagePreview, setNewPostImagePreview] = useState<string | null>(
-    null,
-  );
   const [submittingPost, setSubmittingPost] = useState(false);
+
+  // Delete confirmation
+  const [postToDelete, setPostToDelete] = useState<number | null>(null);
+  const [deletingPostId, setDeletingPostId] = useState<number | null>(null);
 
   // Comments
   const [expandedPostId, setExpandedPostId] = useState<number | null>(null);
@@ -165,9 +138,9 @@ export default function CommunityComponent() {
   // Profile modal
   const [selectedUser, setSelectedUser] = useState<UserStats | null>(null);
 
-  // ── Data fetching ────────────────────────────────────────────────────────────
-
   const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
       const [communityPosts, profile] = await Promise.all([
         getCommunityPosts(),
@@ -177,6 +150,7 @@ export default function CommunityComponent() {
       setCurrentUser(profile);
     } catch (err) {
       console.error("Error fetching community data", err);
+      setError("We couldn't load community posts right now.");
     } finally {
       setLoading(false);
     }
@@ -185,8 +159,6 @@ export default function CommunityComponent() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
-
-  // ── Derived state ────────────────────────────────────────────────────────────
 
   const sortedPosts = useMemo(() => {
     return [...allPosts].sort((a, b) => {
@@ -237,33 +209,21 @@ export default function CommunityComponent() {
     [allPosts],
   );
 
-  // ── Handlers ─────────────────────────────────────────────────────────────────
-
-  const handleNewPostImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setNewPostImage(file);
-      setNewPostImagePreview(URL.createObjectURL(file));
-    }
-  };
-
-  const removeNewPostImage = () => {
-    setNewPostImage(null);
-    setNewPostImagePreview(null);
-  };
-
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPostText && !newPostImage) return;
+    if (!currentUser) return;
+    if (!newPostText.trim() && !newPostImage) return;
     setSubmittingPost(true);
     try {
       await postCreateCommunityPost({
-        content: newPostText,
+        content: newPostText.trim(),
         image: newPostImage,
       });
       setNewPostText("");
-      removeNewPostImage();
-      // Reload the feed so the new post appears (pending moderation)
+      setNewPostImage(null);
+      toast.success(
+        "Post submitted! It will appear in the public feed once reviewed by moderation.",
+      );
       const refreshed = await getCommunityPosts();
       setAllPosts(refreshed);
     } catch (err) {
@@ -274,27 +234,34 @@ export default function CommunityComponent() {
     }
   };
 
-  const handleDeletePost = async (id: number) => {
-    if (!window.confirm("Delete this post?")) return;
+  const confirmDeletePost = async () => {
+    if (postToDelete === null) return;
+    const id = postToDelete;
+    setDeletingPostId(id);
     try {
       await deleteCommunityPost(id);
       setAllPosts((prev) => prev.filter((p) => p.id !== id));
+      toast.success("Post deleted.");
+      setPostToDelete(null);
     } catch (err) {
       console.error("Failed to delete post", err);
-      toast.error("Could not delete post. Please try again later.");
+      toast.error("Could not delete post. Please try again.");
+    } finally {
+      setDeletingPostId(null);
     }
   };
 
   const handlePostComment = async (postId: number) => {
-    const text = commentTexts[postId] ?? "";
-    if (!text.trim()) return;
+    if (commentingPostId === postId) return;
+    const text = (commentTexts[postId] ?? "").trim();
+    if (!text) return;
     setCommentingPostId(postId);
     try {
       const responseComment = await postComment(postId, { content: text });
       const newComment: CommunityComment = {
         ...responseComment,
         author_username:
-          responseComment.author_username || currentUser?.username || "Unknown",
+          responseComment.author_username || currentUser?.username || "Member",
         created_at: responseComment.created_at || new Date().toISOString(),
       };
       setAllPosts((prev) =>
@@ -308,169 +275,227 @@ export default function CommunityComponent() {
     } catch (err) {
       console.error("Failed to post comment", err);
       toast.error(
-        "Failed to post comment. Check your connection and try again.",
+        "Failed to post comment. Please check your connection and try again.",
       );
     } finally {
       setCommentingPostId(null);
     }
   };
 
-  const formatDate = (iso: string) => {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return "";
-    return d.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  };
-
-  // ── Render ───────────────────────────────────────────────────────────────────
+  const loginUrl = buildLoginRedirectUrl("/community");
 
   return (
     <>
-      {selectedUser && (
-        <UserProfileModal
-          user={selectedUser}
-          onClose={() => setSelectedUser(null)}
-        />
-      )}
+      {/* Member Profile Dialog (Radix) */}
+      <Dialog
+        open={Boolean(selectedUser)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedUser(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          {selectedUser ? (
+            <div className="flex flex-col items-center gap-4 text-center pt-2">
+              <AvatarBadge name={selectedUser.username} size="lg" />
+              <DialogHeader className="items-center text-center">
+                <DialogTitle>{selectedUser.username}</DialogTitle>
+                <DialogDescription>{BRAND_NAME} Community Member</DialogDescription>
+              </DialogHeader>
 
-      <div className="w-full max-w-6xl mx-auto px-4 md:px-6 py-8 flex flex-col gap-6">
-        {/* Page Header */}
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Community</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Share your wellness journey, ask questions, and connect with others.
+              <div className="grid w-full grid-cols-2 gap-3">
+                <div className="rounded-xl border border-border bg-muted/40 p-3">
+                  <p className="text-2xl font-bold tabular-nums text-foreground">
+                    {selectedUser.postCount}
+                  </p>
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Posts
+                  </p>
+                </div>
+                <div className="rounded-xl border border-border bg-muted/40 p-3">
+                  <p className="text-2xl font-bold tabular-nums text-foreground">
+                    {selectedUser.commentCount}
+                  </p>
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Comments
+                  </p>
+                </div>
+              </div>
+
+              {selectedUser.lastActive ? (
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Last active {formatDate(selectedUser.lastActive)}</span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Post Confirmation */}
+      <ConfirmDialog
+        open={postToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && deletingPostId === null) setPostToDelete(null);
+        }}
+        title="Delete post?"
+        description="This permanently removes your post and its comments from the community feed."
+        confirmLabel="Delete Post"
+        variant="destructive"
+        isLoading={deletingPostId !== null}
+        onConfirm={() => void confirmDeletePost()}
+      />
+
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-6 pt-28 pb-20 text-foreground">
+        {/* Header */}
+        <header className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-widest text-brand">
+            {BRAND_NAME} Community
           </p>
-        </div>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+            Wellness Discussions
+          </h1>
+          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+            Share progress, ask practical nutrition questions, and support
+            fellow members in a moderated space.
+          </p>
+        </header>
 
         {/* Sort bar */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mr-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Sort:
           </span>
-          <button
-            onClick={() => setSortBy("recent")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors border ${
-              sortBy === "recent"
-                ? "bg-secondary text-foreground border-border"
-                : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" /> Most Recent
-          </button>
-          <button
-            onClick={() => setSortBy("oldest")}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors border ${
-              sortBy === "oldest"
-                ? "bg-secondary text-foreground border-border"
-                : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" /> Oldest First
-          </button>
+          {(
+            [
+              { key: "recent", label: "Most Recent" },
+              { key: "oldest", label: "Oldest First" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => setSortBy(opt.key)}
+              aria-pressed={sortBy === opt.key}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                sortBy === opt.key
+                  ? "border-border bg-secondary text-foreground"
+                  : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+              {opt.label}
+            </button>
+          ))}
         </div>
 
-        {/* Main layout: Feed + Sidebar */}
-        <div className="flex flex-col lg:flex-row gap-6 items-start">
-          {/* ── Left: Post Feed ───────────────────────────────────────────── */}
-          <div className="flex-1 min-w-0 flex flex-col gap-5">
-            {/* Create Post */}
-            <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
-              <form onSubmit={handleCreatePost} className="flex flex-col gap-3">
-                <div className="flex items-center gap-3 mb-1">
-                  {currentUser?.avatarUrl ? (
-                    <img
+        {/* Feed + Sidebar */}
+        <div className="flex flex-col items-start gap-6 lg:flex-row">
+          <div className="flex w-full min-w-0 flex-1 flex-col gap-5">
+            {/* Composer (Authenticated) OR Sign-in CTA (Guest) */}
+            {currentUser ? (
+              <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
+                <form
+                  onSubmit={handleCreatePost}
+                  className="flex flex-col gap-4"
+                >
+                  <div className="flex items-start gap-3">
+                    <AvatarBadge
+                      name={currentUser.username}
                       src={currentUser.avatarUrl}
-                      alt={currentUser.username}
-                      className="w-9 h-9 rounded-full border border-border object-cover shrink-0"
+                      size="md"
                     />
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-muted flex items-center justify-center border border-border shrink-0">
-                      <User className="w-4 h-4 text-muted-foreground" />
-                    </div>
-                  )}
-                  <textarea
-                    value={newPostText}
-                    onChange={(e) => setNewPostText(e.target.value)}
-                    placeholder="What's on your mind? Share your progress..."
-                    rows={3}
-                    className="flex-1 p-3 text-sm rounded-xl border border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none transition-all"
-                  />
-                </div>
-
-                {newPostImagePreview && (
-                  <div className="relative inline-block w-max ml-12">
-                    <img
-                      src={newPostImagePreview}
-                      alt="Preview"
-                      className="max-h-44 rounded-lg object-contain border border-border"
+                    <Textarea
+                      value={newPostText}
+                      onChange={(e) => setNewPostText(e.target.value)}
+                      placeholder="Share your progress, recipe idea, or question..."
+                      aria-label="Write a community post"
+                      rows={3}
+                      className="flex-1 resize-none"
                     />
-                    <button
-                      type="button"
-                      onClick={removeNewPostImage}
-                      className="absolute -top-2 -right-2 bg-destructive text-destructive-foreground rounded-full p-1 shadow-md hover:opacity-90"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
                   </div>
-                )}
 
-                <div className="flex justify-between items-center pl-12">
-                  <label className="cursor-pointer flex items-center gap-1.5 text-muted-foreground hover:text-primary transition-colors text-xs font-medium">
-                    <ImageIcon className="w-4 h-4" />
-                    <span>Attach Image</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={handleNewPostImageChange}
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:pl-12">
+                    <FileUploadDropzone
+                      id="public-community-image"
+                      variant="inline"
+                      buttonText="Attach Image"
+                      maxSizeMB={5}
+                      value={newPostImage}
+                      onChange={setNewPostImage}
+                      removeAriaLabel="Remove image"
                     />
-                  </label>
-                  <button
-                    type="submit"
-                    disabled={
-                      (!newPostText.trim() && !newPostImage) || submittingPost
-                    }
-                    className="bg-primary text-primary-foreground px-5 py-2 rounded-lg text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-50 flex items-center gap-2"
-                  >
-                    {submittingPost ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
-                    Post
-                  </button>
+                    <Button
+                      type="submit"
+                      disabled={
+                        (!newPostText.trim() && !newPostImage) || submittingPost
+                      }
+                      isLoading={submittingPost}
+                    >
+                      <Send className="h-4 w-4" aria-hidden="true" />
+                      Post
+                    </Button>
+                  </div>
+                </form>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-6 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold text-card-foreground">
+                    Join the conversation
+                  </h2>
+                  <p className="text-sm text-muted-foreground">
+                    Sign in to publish posts, attach progress photos, and reply
+                    to community discussions.
+                  </p>
                 </div>
-              </form>
-            </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <Button asChild size="sm">
+                    <Link href={loginUrl}>
+                      <LogIn className="h-4 w-4" aria-hidden="true" />
+                      Sign in
+                    </Link>
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href="/register">Create Account</Link>
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {/* Feed */}
-            {loading ? (
-              <div className="py-16 flex items-center justify-center gap-3 text-muted-foreground">
-                <Loader2 className="w-6 h-6 animate-spin text-primary" />
-                <span>Loading posts...</span>
+            {error ? (
+              <ErrorState
+                title="Could not load community feed"
+                message={error}
+                onRetry={() => void loadData()}
+              />
+            ) : loading ? (
+              <div className="flex items-center justify-center gap-3 py-16 text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin text-brand" />
+                <span className="text-sm">Loading posts...</span>
               </div>
             ) : sortedPosts.length === 0 ? (
-              <div className="py-16 text-center text-muted-foreground text-sm">
-                No posts yet. Be the first to share something!
-              </div>
+              <EmptyState
+                icon={<MessageSquare className="h-6 w-6" aria-hidden="true" />}
+                title="No community posts yet"
+                description="Once members share posts and they pass moderation, they will appear here."
+              />
             ) : (
               sortedPosts.map((post) => {
                 const isExpanded = expandedPostId === post.id;
                 const isOwn = currentUser?.username === post.author_username;
                 const commentText = commentTexts[post.id] ?? "";
+                const commentCount = post.comments?.length ?? 0;
 
                 return (
                   <article
                     key={post.id}
-                    className="bg-card border border-border rounded-xl shadow-sm overflow-hidden"
+                    className="overflow-hidden rounded-xl border border-border bg-card shadow-sm"
                   >
-                    {/* Post header */}
                     <div className="px-5 pt-5 pb-4">
-                      <div className="flex items-start justify-between gap-3 mb-3">
-                        <div className="flex items-center gap-2 min-w-0">
+                      <div className="mb-3 flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-2">
                           <UserChip
                             username={post.author_username}
                             onClick={() =>
@@ -479,83 +504,89 @@ export default function CommunityComponent() {
                               )
                             }
                           />
-                          <span className="text-muted-foreground text-xs shrink-0">
+                          <span
+                            className="shrink-0 text-xs text-muted-foreground"
+                            aria-hidden="true"
+                          >
                             ·
                           </span>
-                          <span className="text-xs text-muted-foreground shrink-0">
+                          <span className="shrink-0 text-xs text-muted-foreground">
                             {formatDate(post.created_at)}
                           </span>
                         </div>
-                        {isOwn && (
+                        {isOwn ? (
                           <button
-                            onClick={() => handleDeletePost(post.id)}
-                            className="text-muted-foreground hover:text-destructive transition-colors shrink-0"
+                            type="button"
+                            onClick={() => setPostToDelete(post.id)}
+                            disabled={deletingPostId === post.id}
+                            aria-label="Delete post"
                             title="Delete post"
+                            className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
                           </button>
-                        )}
+                        ) : null}
                       </div>
 
-                      <p className="text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap">
+                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-card-foreground">
                         {post.content}
                       </p>
 
-                      {post.image_url && (
-                        <div className="mt-3 rounded-lg overflow-hidden border border-border">
+                      {post.image_url ? (
+                        <div className="mt-3 overflow-hidden rounded-lg border border-border">
                           <img
                             src={resolveApiUrl(post.image_url)}
                             alt="Post attachment"
-                            className="w-full max-h-80 object-cover"
+                            className="max-h-80 w-full object-cover"
                           />
                         </div>
-                      )}
+                      ) : null}
                     </div>
 
-                    {/* Post footer */}
-                    <div className="px-5 py-3 border-t border-border flex items-center gap-4 bg-muted/30">
+                    <div className="flex items-center gap-4 border-t border-border bg-muted/30 px-5 py-3">
                       <button
+                        type="button"
+                        aria-expanded={isExpanded}
                         onClick={() =>
                           setExpandedPostId(isExpanded ? null : post.id)
                         }
-                        className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-primary transition-colors"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
                       >
-                        <MessageSquare className="w-4 h-4" />
-                        {post.comments?.length ?? 0} Comment
-                        {(post.comments?.length ?? 0) !== 1 ? "s" : ""}
+                        <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                        {commentCount} Comment{commentCount !== 1 ? "s" : ""}
                         {isExpanded ? (
-                          <ChevronUp className="w-3.5 h-3.5 ml-0.5" />
+                          <ChevronUp className="ml-0.5 h-3.5 w-3.5" aria-hidden="true" />
                         ) : (
-                          <ChevronDown className="w-3.5 h-3.5 ml-0.5" />
+                          <ChevronDown className="ml-0.5 h-3.5 w-3.5" aria-hidden="true" />
                         )}
                       </button>
                     </div>
 
-                    {/* Comments section */}
-                    {isExpanded && (
-                      <div className="px-5 py-4 border-t border-border flex flex-col gap-4 bg-background/50">
-                        {/* Comment list */}
-                        {(post.comments?.length ?? 0) > 0 ? (
+                    {isExpanded ? (
+                      <div className="flex flex-col gap-4 border-t border-border bg-background/50 px-5 py-4">
+                        {commentCount > 0 ? (
                           <div className="flex flex-col gap-3">
                             {post.comments!.map((comment) => (
                               <div key={comment.id} className="flex gap-3">
                                 <button
+                                  type="button"
                                   onClick={() =>
                                     setSelectedUser(
                                       buildUserStats(comment.author_username),
                                     )
                                   }
-                                  className="shrink-0 focus:outline-none"
+                                  className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  aria-label={`View ${comment.author_username}'s profile`}
                                 >
-                                  <img
-                                    src={`https://ui-avatars.com/api/?name=${encodeURIComponent(comment.author_username)}&background=random&size=64`}
-                                    alt={comment.author_username}
-                                    className="w-7 h-7 rounded-full border border-border hover:ring-2 hover:ring-primary transition-all"
+                                  <AvatarBadge
+                                    name={comment.author_username}
+                                    size="sm"
                                   />
                                 </button>
-                                <div className="flex-1 bg-muted/40 rounded-xl px-3 py-2.5 border border-border/50">
-                                  <div className="flex items-center justify-between mb-1">
+                                <div className="flex-1 rounded-xl border border-border/60 bg-muted/40 px-3.5 py-2.5">
+                                  <div className="mb-1 flex items-center justify-between gap-2">
                                     <button
+                                      type="button"
                                       onClick={() =>
                                         setSelectedUser(
                                           buildUserStats(
@@ -563,7 +594,7 @@ export default function CommunityComponent() {
                                           ),
                                         )
                                       }
-                                      className="text-xs font-semibold text-foreground hover:text-primary transition-colors"
+                                      className="text-xs font-semibold text-foreground transition-colors hover:text-brand"
                                     >
                                       {comment.author_username}
                                     </button>
@@ -571,7 +602,7 @@ export default function CommunityComponent() {
                                       {formatDate(comment.created_at)}
                                     </span>
                                   </div>
-                                  <p className="text-sm text-foreground/80 whitespace-pre-wrap">
+                                  <p className="whitespace-pre-wrap text-sm text-foreground/85">
                                     {comment.content}
                                   </p>
                                 </div>
@@ -580,26 +611,28 @@ export default function CommunityComponent() {
                           </div>
                         ) : (
                           <p className="text-xs text-muted-foreground">
-                            No comments yet. Be the first!
+                            No comments yet. Be the first to reply.
                           </p>
                         )}
 
-                        {/* Add comment */}
                         {currentUser ? (
-                          <div className="flex gap-2 items-end pt-1">
+                          <div className="flex items-end gap-2 pt-1">
                             {currentUser.avatarUrl ? (
-                              <img
+                              <AvatarBadge
+                                name={currentUser.username}
                                 src={currentUser.avatarUrl}
-                                alt={currentUser.username}
-                                className="w-7 h-7 rounded-full border border-border object-cover shrink-0"
+                                size="sm"
                               />
                             ) : (
-                              <div className="w-7 h-7 rounded-full bg-muted flex items-center justify-center border border-border shrink-0">
-                                <User className="w-3 h-3 text-muted-foreground" />
-                              </div>
+                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted">
+                                <User
+                                  className="h-3.5 w-3.5 text-muted-foreground"
+                                  aria-hidden="true"
+                                />
+                              </span>
                             )}
-                            <div className="flex-1 flex gap-2 items-end">
-                              <textarea
+                            <div className="flex flex-1 items-end gap-2">
+                              <Textarea
                                 value={commentText}
                                 onChange={(e) =>
                                   setCommentTexts((prev) => ({
@@ -608,96 +641,98 @@ export default function CommunityComponent() {
                                   }))
                                 }
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter" && !e.shiftKey) {
+                                  if (
+                                    e.key === "Enter" &&
+                                    !e.shiftKey &&
+                                    commentingPostId !== post.id
+                                  ) {
                                     e.preventDefault();
                                     void handlePostComment(post.id);
                                   }
                                 }}
-                                placeholder="Write a comment… (Enter to send)"
+                                aria-label="Write a comment"
+                                placeholder="Write a comment (Enter to send)"
                                 rows={1}
-                                className="flex-1 px-3 py-2 text-sm rounded-xl border border-border bg-background text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none"
+                                className="min-h-10 flex-1 resize-none py-2 text-sm"
                               />
-                              <button
+                              <Button
+                                type="button"
+                                size="icon"
+                                aria-label="Send comment"
                                 onClick={() => void handlePostComment(post.id)}
                                 disabled={
                                   !commentText.trim() ||
                                   commentingPostId === post.id
                                 }
-                                className="bg-primary text-primary-foreground p-2 rounded-xl hover:opacity-90 transition-opacity disabled:opacity-40 shrink-0"
                               >
                                 {commentingPostId === post.id ? (
-                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                  <Loader2 className="h-4 w-4 animate-spin" />
                                 ) : (
-                                  <Send className="w-4 h-4" />
+                                  <Send className="h-4 w-4" aria-hidden="true" />
                                 )}
-                              </button>
+                              </Button>
                             </div>
                           </div>
                         ) : (
                           <p className="text-xs text-muted-foreground">
-                            Please log in to comment.
+                            <Link
+                              href={loginUrl}
+                              className="font-semibold text-brand underline underline-offset-4"
+                            >
+                              Sign in
+                            </Link>{" "}
+                            to post a comment.
                           </p>
                         )}
                       </div>
-                    )}
+                    ) : null}
                   </article>
                 );
               })
             )}
           </div>
 
-          {/* ── Right: Sidebar ────────────────────────────────────────────── */}
-          <aside className="w-full lg:w-72 shrink-0 flex flex-col gap-5">
-            {/* About */}
-            <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
-              <h3 className="font-bold text-foreground text-sm mb-3 flex items-center gap-2">
-                <Users className="w-4 h-4 text-muted-foreground" />
+          {/* Right Sidebar */}
+          <aside className="flex w-full shrink-0 flex-col gap-5 lg:w-72">
+            <div className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-2.5">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-card-foreground">
+                <Users className="h-4 w-4 text-brand" aria-hidden="true" />
                 About This Community
-              </h3>
-              <p className="text-xs text-muted-foreground leading-relaxed mb-3">
-                A supportive space for discussing general wellness, sharing
-                evidence-based practices, and supporting each other on the
-                journey to better health.
+              </h2>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                A moderated {BRAND_NAME} space for sharing nutrition habits,
+                recipe ideas, and steady progress alongside fellow members.
               </p>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Created Jan 2021</span>
-              </div>
             </div>
 
-            {/* Rules */}
-            <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
-              <h3 className="font-bold text-foreground text-sm mb-3">
-                Community Rules
-              </h3>
-              <ol className="list-decimal pl-4 text-xs text-muted-foreground space-y-2 leading-relaxed">
-                <li>Be respectful and supportive.</li>
-                <li>No medical advice — consult a professional.</li>
+            <div className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-2.5">
+              <h2 className="text-sm font-bold text-card-foreground">
+                Community Guidelines
+              </h2>
+              <ol className="list-decimal space-y-1.5 pl-4 text-xs leading-relaxed text-muted-foreground">
+                <li>Be respectful and constructive.</li>
+                <li>No medical diagnosis — consult a qualified professional.</li>
                 <li>Keep discussions evidence-based.</li>
-                <li>No self-promotion or spam.</li>
+                <li>No spam or unsolicited promotions.</li>
               </ol>
             </div>
 
-            {/* Top Contributors */}
-            {topContributors.length > 0 && (
-              <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
-                <h3 className="font-bold text-foreground text-sm mb-3">
+            {topContributors.length > 0 ? (
+              <div className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-3">
+                <h2 className="text-sm font-bold text-card-foreground">
                   Top Contributors
-                </h3>
+                </h2>
                 <ul className="space-y-3">
-                  {topContributors.map((u, idx) => (
-                    <li key={idx} className="flex items-center gap-3">
+                  {topContributors.map((u) => (
+                    <li key={u.name}>
                       <button
+                        type="button"
                         onClick={() => setSelectedUser(buildUserStats(u.name))}
-                        className="flex items-center gap-3 w-full text-left group focus:outline-none"
+                        className="group flex w-full items-center gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <img
-                          src={`https://ui-avatars.com/api/?name=${encodeURIComponent(u.name)}&background=random&size=64`}
-                          alt={u.name}
-                          className="w-8 h-8 rounded-full border border-border group-hover:ring-2 group-hover:ring-primary transition-all"
-                        />
+                        <AvatarBadge name={u.name} size="md" />
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-foreground truncate group-hover:text-primary transition-colors">
+                          <p className="truncate text-sm font-semibold text-card-foreground transition-colors group-hover:text-brand">
                             {u.name}
                           </p>
                           <p className="text-xs text-muted-foreground">
@@ -709,7 +744,7 @@ export default function CommunityComponent() {
                   ))}
                 </ul>
               </div>
-            )}
+            ) : null}
           </aside>
         </div>
       </div>

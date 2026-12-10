@@ -1,58 +1,87 @@
 "use client";
-import {
-  List,
-  ShieldCheck,
-  Brain,
-  Utensils,
-  Users,
-  Download,
-  Video,
-  Calendar,
-  Search,
-  ArrowRight,
-} from "lucide-react";
 
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useState, useMemo, useEffect } from "react";
+import {
+  ArrowRight,
+  BookOpen,
+  Brain,
+  List,
+  Search,
+  ShieldCheck,
+  Users,
+  Utensils,
+} from "lucide-react";
 import { useDebounce } from "@/hooks/use-debounce";
 import { getBlogPosts, BlogPost, buildBlogPostHref } from "@/lib/api";
+import { formatDate } from "@/lib/formatters";
+import { Input } from "@/components/ui/Input";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { Skeleton } from "@/components/ui/skeleton";
 
-const FALLBACK_IMAGE_URL = "https://images.unsplash.com/photo-1490645935967-10de6ba17061?auto=format&fit=crop&q=80&w=600";
+const BASE_CATEGORIES = [
+  { name: "All Articles", icon: List },
+  { name: "Preventative Care", icon: ShieldCheck },
+  { name: "Mental Health", icon: Brain },
+  { name: "Nutrition", icon: Utensils },
+  { name: "Patient Stories", icon: Users },
+];
 
 export default function BlogPageComponent() {
   const [articles, setArticles] = useState<BlogPost[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All Articles");
   const debouncedSearch = useDebounce(search, 300);
 
-  useEffect(() => {
-    const fetchArticles = async () => {
-      try {
-        const fetchedArticles = await getBlogPosts();
-        setArticles(fetchedArticles);
-      } catch (error) {
-        console.error("Failed to fetch blog posts", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    void fetchArticles();
+  const fetchArticles = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const fetchedArticles = await getBlogPosts();
+      setArticles(fetchedArticles);
+    } catch (err) {
+      console.error("Failed to fetch blog posts", err);
+      setError("We couldn't load blog articles right now. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const filteredArticles = useMemo(() => {
-    return articles.filter((article) => {
-      // Search Logic
-      const matchesSearch =
-        article.title.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
-        article.content.toLowerCase().includes(debouncedSearch.toLowerCase());
+  useEffect(() => {
+    void fetchArticles();
+  }, [fetchArticles]);
 
-      // Category matching
+  // Include any additional categories returned by the API dynamically
+  const categories = useMemo(() => {
+    const known = new Set(BASE_CATEGORIES.map((c) => c.name.toLowerCase()));
+    const dynamic = articles
+      .map((a) => a.category?.trim())
+      .filter((c): c is string => Boolean(c && !known.has(c.toLowerCase())));
+    const uniqueDynamic = Array.from(new Set(dynamic)).map((name) => ({
+      name,
+      icon: BookOpen,
+    }));
+    return [...BASE_CATEGORIES, ...uniqueDynamic];
+  }, [articles]);
+
+  const filteredArticles = useMemo(() => {
+    const q = debouncedSearch.trim().toLowerCase();
+    return articles.filter((article) => {
+      const matchesSearch =
+        !q ||
+        article.title.toLowerCase().includes(q) ||
+        article.content.toLowerCase().includes(q) ||
+        (article.category?.toLowerCase().includes(q) ?? false);
+
       const matchesCategory =
         selectedCategory === "All Articles" ||
         Boolean(
           article.category &&
-            article.category.trim().toLowerCase() === selectedCategory.trim().toLowerCase(),
+            article.category.trim().toLowerCase() ===
+              selectedCategory.trim().toLowerCase(),
         );
 
       return matchesSearch && matchesCategory;
@@ -60,189 +89,218 @@ export default function BlogPageComponent() {
   }, [debouncedSearch, selectedCategory, articles]);
 
   return (
-    <main className="flex-grow max-w-7xl mx-auto w-full px-8 py-16 grid grid-cols-1 md:grid-cols-12 gap-12 items-start">
-      {/* Left Sidebar */}
-      <aside className="md:col-span-3 sticky top-28">
-        <div className="bg-transparent tracking-tight rounded-lg flex flex-col gap-6 py-6">
-          <div>
-            <h2 className="text-2xl font-semibold text-primary mb-1">
-              Categories
-            </h2>
-            <p className="text-base text-muted-foreground mb-6">
-              Filter by Topic
-            </p>
-          </div>
+    <div className="mx-auto w-full max-w-6xl px-6 pt-28 pb-24 text-foreground">
+      {/* Header */}
+      <header className="mb-10 max-w-2xl space-y-3">
+        <p className="text-xs font-semibold uppercase tracking-widest text-brand">
+          SVMB Journal
+        </p>
+        <h1 className="font-display text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
+          Nutrition & Wellness Articles
+        </h1>
+        <p className="text-base leading-relaxed text-muted-foreground">
+          Evidence-based guides on sustainable eating habits, metabolic health,
+          and everyday nutrition.
+        </p>
+      </header>
 
-          <nav className="flex flex-col gap-2">
+      {/* Mobile horizontal category strip */}
+      <div
+        className="mb-6 flex gap-2 overflow-x-auto pb-2 md:hidden"
+        role="tablist"
+        aria-label="Article categories"
+      >
+        {categories.map((cat) => {
+          const isSelected = selectedCategory === cat.name;
+          return (
             <button
-              onClick={() => setSelectedCategory("All Articles")}
-              className={`w-full text-left pl-4 py-2 transition-all ease-in-out duration-200 flex items-center gap-3 ${
-                selectedCategory === "All Articles"
-                  ? "text-primary font-semibold border-l-4 border-primary hover:opacity-80"
-                  : "text-muted-foreground border-l-4 border-transparent hover:border-border hover:text-primary"
+              key={cat.name}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => setSelectedCategory(cat.name)}
+              className={`shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${
+                isSelected
+                  ? "border-brand bg-brand text-brand-foreground"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground"
               }`}
             >
-              <List className="w-5 h-5" />
-              <span className="text-sm font-semibold">All Articles</span>
+              {cat.name}
             </button>
-            <button
-              onClick={() => setSelectedCategory("Preventative Care")}
-              className={`w-full text-left pl-4 py-2 transition-all ease-in-out duration-200 flex items-center gap-3 ${
-                selectedCategory === "Preventative Care"
-                  ? "text-primary font-semibold border-l-4 border-primary hover:opacity-80"
-                  : "text-muted-foreground border-l-4 border-transparent hover:border-border hover:text-primary"
-              }`}
-            >
-              <ShieldCheck className="w-5 h-5" />
-              <span className="text-sm font-semibold">Preventative Care</span>
-            </button>
-            <button
-              onClick={() => setSelectedCategory("Mental Health")}
-              className={`w-full text-left pl-4 py-2 transition-all ease-in-out duration-200 flex items-center gap-3 ${
-                selectedCategory === "Mental Health"
-                  ? "text-primary font-semibold border-l-4 border-primary hover:opacity-80"
-                  : "text-muted-foreground border-l-4 border-transparent hover:border-border hover:text-primary"
-              }`}
-            >
-              <Brain className="w-5 h-5" />
-              <span className="text-sm font-semibold">Mental Health</span>
-            </button>
-            <button
-              onClick={() => setSelectedCategory("Nutrition")}
-              className={`w-full text-left pl-4 py-2 transition-all ease-in-out duration-200 flex items-center gap-3 ${
-                selectedCategory === "Nutrition"
-                  ? "text-primary font-semibold border-l-4 border-primary hover:opacity-80"
-                  : "text-muted-foreground border-l-4 border-transparent hover:border-border hover:text-primary"
-              }`}
-            >
-              <Utensils className="w-5 h-5" />
-              <span className="text-sm font-semibold">Nutrition</span>
-            </button>
-            <button
-              onClick={() => setSelectedCategory("Patient Stories")}
-              className={`w-full text-left pl-4 py-2 transition-all ease-in-out duration-200 flex items-center gap-3 ${
-                selectedCategory === "Patient Stories"
-                  ? "text-primary font-semibold border-l-4 border-primary hover:opacity-80"
-                  : "text-muted-foreground border-l-4 border-transparent hover:border-border hover:text-primary"
-              }`}
-            >
-              <Users className="w-5 h-5" />
-              <span className="text-sm font-semibold">Patient Stories</span>
-            </button>
-          </nav>
+          );
+        })}
+      </div>
 
-          <div className="mt-8 pt-8 border-t border-border">
-            <h3 className="text-xl font-semibold text-foreground mb-4">
-              Resources
-            </h3>
-            <ul className="flex flex-col gap-3 text-base text-muted-foreground">
-              <li>
-                <a
-                  href="#"
-                  className="hover:text-primary transition-colors flex items-center gap-2"
-                >
-                  <Download className="w-4 h-4" /> Downloadable Guides
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#"
-                  className="hover:text-primary transition-colors flex items-center gap-2"
-                >
-                  <Video className="w-4 h-4" /> Video Library
-                </a>
-              </li>
-              <li>
-                <a
-                  href="#"
-                  className="hover:text-primary transition-colors flex items-center gap-2"
-                >
-                  <Calendar className="w-4 h-4" /> Upcoming Webinars
-                </a>
-              </li>
-            </ul>
-          </div>
+      <div className="grid grid-cols-1 items-start gap-10 md:grid-cols-12">
+        {/* Desktop Sidebar */}
+        <aside className="hidden md:col-span-3 md:block md:sticky md:top-28">
+          <div className="rounded-xl border border-border bg-card p-5 space-y-4">
+            <div>
+              <h2 className="text-sm font-bold uppercase tracking-wider text-foreground">
+                Topics
+              </h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Filter articles by category
+              </p>
+            </div>
 
-          <div className="mt-8">
-            <button className="w-full bg-muted border border-primary/20 text-primary text-sm font-semibold py-3 px-6 rounded-xl hover:bg-muted/80 transition-colors text-center">
-              Subscribe to Newsletter
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      {/* Right Column (Content Grid) */}
-      <section className="md:col-span-9 flex flex-col gap-8">
-        {/* Mobile/Secondary Search */}
-        <div className="relative w-full max-w-md">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground w-5 h-5" />
-          <input
-            className="w-full pl-12 pr-4 py-3 bg-card border border-input rounded-xl text-base text-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all shadow-sm placeholder:text-muted-foreground"
-            placeholder="Search articles, topics..."
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-
-        {loading ? (
-          <div className="py-12 text-center text-muted-foreground flex items-center justify-center gap-2">
-            Loading articles...
-          </div>
-        ) : filteredArticles.length === 0 ? (
-          <div className="py-12 text-center text-muted-foreground">
-            No articles found matching your criteria.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredArticles.map((article, idx) => (
-              <article
-                key={idx}
-                className="bg-card rounded-2xl overflow-hidden border border-border shadow-sm flex flex-col transition-transform hover:-translate-y-1 hover:shadow-md duration-300"
-              >
-                <div className="h-48 w-full bg-muted relative">
-                  <img
-                    alt={article.title}
-                    className="w-full h-full object-cover"
-                    src={FALLBACK_IMAGE_URL}
-                  />
-                </div>
-                <div className="p-6 flex flex-col flex-grow gap-4">
-                  <div className="flex justify-between items-center">
-                    <span className="inline-block bg-muted text-primary text-xs font-bold px-3 py-1 rounded-full w-max border border-primary/10 tracking-wide uppercase">
-                      Article
-                    </span>
-                    <span className="text-xs text-muted-foreground font-medium">
-                      {new Date(article.created_at).toLocaleDateString()}
-                    </span>
-                  </div>
-                  <h3 className="text-xl font-semibold text-foreground line-clamp-3 leading-tight">
-                    {article.title}
-                  </h3>
-                  <p className="text-sm text-muted-foreground line-clamp-2 mt-auto leading-relaxed">
-                    {article.content}
-                  </p>
-                  <Link
-                    href={buildBlogPostHref(article)}
-                    className="inline-flex items-center gap-2 text-sm font-semibold text-primary/80 hover:text-primary transition-colors mt-4 group"
+            <nav aria-label="Blog categories" className="flex flex-col gap-1">
+              {categories.map((cat) => {
+                const Icon = cat.icon;
+                const isSelected = selectedCategory === cat.name;
+                return (
+                  <button
+                    key={cat.name}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat.name)}
+                    aria-current={isSelected ? "true" : undefined}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      isSelected
+                        ? "bg-brand/10 font-semibold text-brand"
+                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                    }`}
                   >
-                    Read more{" "}
-                    <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                  </Link>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{cat.name}</span>
+                  </button>
+                );
+              })}
+            </nav>
 
-        {filteredArticles.length > 0 && (
-          <div className="flex justify-center mt-8">
-            <button className="bg-card border border-border text-foreground text-sm font-semibold py-3 px-10 rounded-full hover:bg-muted transition-colors shadow-sm">
-              Load More Articles
-            </button>
+            <div className="border-t border-border pt-4 space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Explore SVMB
+              </p>
+              <div className="flex flex-col gap-1.5 text-sm">
+                <Link
+                  href="/consultations"
+                  className="text-muted-foreground transition-colors hover:text-brand"
+                >
+                  Book a Consultation
+                </Link>
+                <Link
+                  href="/marketplace"
+                  className="text-muted-foreground transition-colors hover:text-brand"
+                >
+                  Browse Meal Plans
+                </Link>
+                <Link
+                  href="/faq"
+                  className="text-muted-foreground transition-colors hover:text-brand"
+                >
+                  Read the FAQ
+                </Link>
+              </div>
+            </div>
           </div>
-        )}
-      </section>
-    </main>
+        </aside>
+
+        {/* Main Content Grid */}
+        <section className="flex flex-col gap-6 md:col-span-9">
+          <div className="relative max-w-md">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              aria-label="Search blog articles"
+              placeholder="Search articles and topics..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="h-11 pl-10"
+            />
+          </div>
+
+          {error ? (
+            <ErrorState
+              title="Could not load articles"
+              message={error}
+              onRetry={() => void fetchArticles()}
+            />
+          ) : loading ? (
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="overflow-hidden rounded-xl border border-border bg-card p-5 space-y-4"
+                >
+                  <Skeleton className="h-36 w-full rounded-lg" />
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-6 w-full" />
+                  <Skeleton className="h-4 w-5/6" />
+                </div>
+              ))}
+            </div>
+          ) : filteredArticles.length === 0 ? (
+            <EmptyState
+              icon={<BookOpen className="h-6 w-6" aria-hidden="true" />}
+              title="No matching articles"
+              description={
+                search || selectedCategory !== "All Articles"
+                  ? "Try clearing your search term or switching to All Articles."
+                  : "Articles published by the SVMB editorial team will appear here."
+              }
+              actionLabel={
+                search || selectedCategory !== "All Articles"
+                  ? "Reset Filters"
+                  : undefined
+              }
+              onAction={
+                search || selectedCategory !== "All Articles"
+                  ? () => {
+                      setSearch("");
+                      setSelectedCategory("All Articles");
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredArticles.map((article) => (
+                <article
+                  key={article.id}
+                  className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-brand/50"
+                >
+                  <div className="relative h-44 w-full overflow-hidden bg-muted">
+                    <img
+                      alt=""
+                      src="/branding/marketplace.png"
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                  </div>
+                  <div className="flex flex-1 flex-col gap-3 p-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-brand">
+                        {article.category?.trim() || "Nutrition"}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {formatDate(article.created_at)}
+                      </span>
+                    </div>
+                    <h2 className="line-clamp-2 text-lg font-bold leading-snug text-card-foreground group-hover:text-brand transition-colors">
+                      {article.title}
+                    </h2>
+                    <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground">
+                      {article.content}
+                    </p>
+                    <Link
+                      href={buildBlogPostHref(article)}
+                      className="mt-auto inline-flex items-center gap-1.5 pt-3 text-sm font-semibold text-brand hover:underline underline-offset-4"
+                    >
+                      Read article
+                      <ArrowRight
+                        className="h-4 w-4 transition-transform group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      />
+                    </Link>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
   );
 }

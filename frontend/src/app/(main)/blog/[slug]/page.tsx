@@ -1,23 +1,27 @@
-import React from "react";
-import SingleBlogPostPageComponent from "@/components/SingleBlogPostPageComponent"; // Adjust path if you named it differently
+import type { Metadata } from "next";
+import SingleBlogPostPageComponent from "@/components/SingleBlogPostPageComponent";
 import { HeroHeader } from "@/components/layout/navbar";
 import FooterSection from "@/components/layout/footer";
 
-export default function SingleBlogPage({
+export const metadata: Metadata = {
+  title: "Article",
+  description: "Read nutrition and wellness guidance on the SVMB Blog.",
+};
+
+export default async function SingleBlogPage({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
-  const { slug } = React.use(params);
-  // Note: Later, when you connect your API, you will use `slug`
-  // to fetch the specific data for this article before passing it to the component!
+  const { slug } = await params;
 
   return (
-    <main>
+    <div className="flex min-h-dvh flex-col bg-background text-foreground">
       <HeroHeader />
-      <SingleBlogPostPageComponent slug={slug} />
+      <main className="flex-1">
+        <SingleBlogPostPageComponent slug={slug} />
+      </main>
       <FooterSection />
-    </main>
+    </div>
   );
 }
-
