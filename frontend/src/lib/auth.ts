@@ -9,7 +9,8 @@ export interface SessionUser {
   email?: string;
 }
 
-const SESSION_USER_KEY = "dieton_user";
+const SESSION_USER_KEY = "svmb_user";
+const LEGACY_SESSION_USER_KEY = "dieton_user";
 
 // Helper strictly for extracting cookies on the client side
 export function getCookie(name: string): string | null {
@@ -60,11 +61,19 @@ export function hasAccessToken(): boolean {
 export function setSessionUser(user: SessionUser) {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+  window.localStorage.removeItem(LEGACY_SESSION_USER_KEY);
 }
 
 export function getSessionUser(): SessionUser | null {
   if (typeof window === "undefined") return null;
-  const raw = window.localStorage.getItem(SESSION_USER_KEY);
+  let raw = window.localStorage.getItem(SESSION_USER_KEY);
+  if (!raw) {
+    raw = window.localStorage.getItem(LEGACY_SESSION_USER_KEY);
+    if (raw) {
+      window.localStorage.setItem(SESSION_USER_KEY, raw);
+      window.localStorage.removeItem(LEGACY_SESSION_USER_KEY);
+    }
+  }
   if (!raw) return null;
 
   try {
@@ -122,6 +131,7 @@ export async function clearAuthSession(callServerLogout: boolean = true) {
   }
   if (typeof window !== "undefined") {
     window.localStorage.removeItem(SESSION_USER_KEY);
+    window.localStorage.removeItem(LEGACY_SESSION_USER_KEY);
   }
 }
 

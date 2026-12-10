@@ -3,20 +3,46 @@
 import { toast } from "sonner";
 import { ClientInvoice } from "./client/service";
 import { NutritionistInvoice } from "./api";
+import { BILLING_SUPPORT_EMAIL, BRAND_NAME } from "./brand";
+import { formatCurrency, formatSnakeLabel } from "./formatters";
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function resolveItemName(itemType: string | undefined, isStatement: boolean): string {
+  const normalized = (itemType || "").toLowerCase();
+  if (normalized.includes("consultation")) {
+    return isStatement ? "Nutritional Consultation Session" : "Nutritional Consultation";
+  }
+  if (normalized.includes("subscription")) {
+    return isStatement ? "Client Subscription Revenue Share" : `${BRAND_NAME} Pro Subscription`;
+  }
+  return isStatement ? "Personalized Meal Plan Purchase" : "Personalized Dietary Plan";
+}
 
 function triggerPrintWindow(title: string, contentHtml: string): void {
   const printWindow = window.open("", "_blank", "width=800,height=900");
   if (!printWindow) {
-    toast.error("Popup blocker detected. Please allow popups to download or print your receipt.");
+    toast.error(
+      "Popup blocked by your browser. Please allow popups for this site or use your browser's Print option."
+    );
     return;
   }
+
+  const safeTitle = escapeHtml(title);
 
   printWindow.document.write(`
     <!DOCTYPE html>
     <html lang="en">
     <head>
       <meta charset="UTF-8" />
-      <title>${title}</title>
+      <title>${safeTitle}</title>
       <style>
         @page {
           size: A4;
@@ -27,7 +53,7 @@ function triggerPrintWindow(title: string, contentHtml: string): void {
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
         }
         body {
-          color: #1a1a1a;
+          color: #0f172a;
           line-height: 1.5;
           margin: 0;
           padding: 24px;
@@ -36,19 +62,19 @@ function triggerPrintWindow(title: string, contentHtml: string): void {
           display: flex;
           justify-content: space-between;
           align-items: flex-start;
-          border-bottom: 2px solid #e5e7eb;
+          border-bottom: 2px solid #cbd5e1;
           padding-bottom: 20px;
           margin-bottom: 24px;
         }
         .brand {
           font-size: 24px;
           font-weight: 800;
-          color: #059669;
+          color: #047857;
           letter-spacing: -0.5px;
         }
         .brand-sub {
           font-size: 12px;
-          color: #6b7280;
+          color: #475569;
           text-transform: uppercase;
           letter-spacing: 1px;
         }
@@ -56,12 +82,12 @@ function triggerPrintWindow(title: string, contentHtml: string): void {
           font-size: 20px;
           font-weight: 700;
           text-align: right;
-          color: #111827;
+          color: #0f172a;
         }
         .badge {
           display: inline-block;
           background: #ecfdf5;
-          color: #047857;
+          color: #065f46;
           font-size: 11px;
           font-weight: 700;
           padding: 3px 10px;
@@ -73,23 +99,23 @@ function triggerPrintWindow(title: string, contentHtml: string): void {
           grid-template-columns: repeat(2, 1fr);
           gap: 16px;
           margin-bottom: 32px;
-          background: #f9fafb;
-          border: 1px solid #f3f4f6;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
           border-radius: 8px;
           padding: 16px;
         }
-        .meta-item label {
+        .meta-item .label {
           display: block;
           font-size: 11px;
           text-transform: uppercase;
-          color: #6b7280;
+          color: #475569;
           font-weight: 600;
           margin-bottom: 4px;
         }
-        .meta-item span {
+        .meta-item .val {
           font-size: 14px;
           font-weight: 600;
-          color: #1f2937;
+          color: #0f172a;
         }
         table {
           width: 100%;
@@ -97,23 +123,23 @@ function triggerPrintWindow(title: string, contentHtml: string): void {
           margin-bottom: 32px;
         }
         th {
-          background: #f3f4f6;
+          background: #f1f5f9;
           text-align: left;
           padding: 12px;
           font-size: 12px;
           text-transform: uppercase;
-          color: #4b5563;
-          border-bottom: 1px solid #e5e7eb;
+          color: #334155;
+          border-bottom: 1px solid #cbd5e1;
         }
         td {
           padding: 14px 12px;
-          border-bottom: 1px solid #f3f4f6;
+          border-bottom: 1px solid #e2e8f0;
           font-size: 14px;
         }
         .totals {
           margin-left: auto;
           width: 300px;
-          border-top: 2px solid #e5e7eb;
+          border-top: 2px solid #cbd5e1;
           padding-top: 12px;
         }
         .total-row {
@@ -125,17 +151,17 @@ function triggerPrintWindow(title: string, contentHtml: string): void {
         .total-row.grand {
           font-size: 18px;
           font-weight: 800;
-          color: #059669;
-          border-top: 1px solid #e5e7eb;
+          color: #047857;
+          border-top: 1px solid #cbd5e1;
           padding-top: 8px;
           margin-top: 8px;
         }
         .footer {
           margin-top: 48px;
           padding-top: 16px;
-          border-top: 1px solid #e5e7eb;
+          border-top: 1px solid #e2e8f0;
           font-size: 12px;
-          color: #9ca3af;
+          color: #475569;
           text-align: center;
         }
         @media print {
@@ -162,28 +188,39 @@ function triggerPrintWindow(title: string, contentHtml: string): void {
 }
 
 export function printClientReceipt(invoice: ClientInvoice): void {
-  toast.info("Generating PDF receipt...");
-  const dateFormatted = new Date(invoice.created_at).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-  const timeFormatted = new Date(invoice.created_at).toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  toast.info("Opening printable receipt...");
+  const created = new Date(invoice.created_at);
+  const dateFormatted = Number.isNaN(created.getTime())
+    ? "—"
+    : created.toLocaleDateString("en-US", {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      });
+  const timeFormatted = Number.isNaN(created.getTime())
+    ? ""
+    : created.toLocaleTimeString("en-US", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
 
-  const itemName =
-    invoice.item_type?.toUpperCase() === "CONSULTATION"
-      ? "Nutritional Consultation"
-      : invoice.item_type?.toUpperCase() === "SUBSCRIPTION"
-      ? "Premium Membership Subscription"
-      : "Personalized Dietary Plan";
+  const itemName = resolveItemName(invoice.item_type, false);
+  const totalFormatted = formatCurrency(invoice.total_paid ?? 0);
+  const txNumber = escapeHtml(invoice.transaction_number || `TRX-${invoice.id}`);
+  const clientLabel = escapeHtml(
+    invoice.client_username ? `@${invoice.client_username}` : "Valued Client"
+  );
+  const providerLabel = escapeHtml(
+    invoice.nutritionist_username
+      ? `@${invoice.nutritionist_username}`
+      : `${BRAND_NAME} Certified Practitioner`
+  );
+  const typeLabel = escapeHtml(formatSnakeLabel(invoice.item_type, "Service"));
 
   const content = `
     <div class="header">
       <div>
-        <div class="brand">SVMB NutriPlatform</div>
+        <div class="brand">${escapeHtml(BRAND_NAME)}</div>
         <div class="brand-sub">Personalized Dietary Care</div>
       </div>
       <div>
@@ -196,20 +233,20 @@ export function printClientReceipt(invoice: ClientInvoice): void {
 
     <div class="meta-grid">
       <div class="meta-item">
-        <label>Receipt / Transaction #</label>
-        <span style="font-family: monospace;">${invoice.transaction_number || "TRX-" + invoice.id}</span>
+        <span class="label">Receipt / Transaction #</span>
+        <span class="val" style="font-family: monospace;">${txNumber}</span>
       </div>
       <div class="meta-item">
-        <label>Date & Time</label>
-        <span>${dateFormatted} at ${timeFormatted}</span>
+        <span class="label">Date &amp; Time</span>
+        <span class="val">${escapeHtml(dateFormatted)}${timeFormatted ? ` at ${escapeHtml(timeFormatted)}` : ""}</span>
       </div>
       <div class="meta-item">
-        <label>Billed To (Client)</label>
-        <span>${invoice.client_username ? "@" + invoice.client_username : "Valued Client"}</span>
+        <span class="label">Billed To (Client)</span>
+        <span class="val">${clientLabel}</span>
       </div>
       <div class="meta-item">
-        <label>Service Provider</label>
-        <span>${invoice.nutritionist_username ? "@" + invoice.nutritionist_username : "NutriPlatform Certified Practitioner"}</span>
+        <span class="label">Service Provider</span>
+        <span class="val">${providerLabel}</span>
       </div>
     </div>
 
@@ -223,9 +260,9 @@ export function printClientReceipt(invoice: ClientInvoice): void {
       </thead>
       <tbody>
         <tr>
-          <td><strong>${itemName}</strong></td>
-          <td>${invoice.item_type || "Service"}</td>
-          <td style="text-align: right; font-weight: 600;">$${(invoice.total_paid ?? 0).toFixed(2)}</td>
+          <td><strong>${escapeHtml(itemName)}</strong></td>
+          <td>${typeLabel}</td>
+          <td style="text-align: right; font-weight: 600;">${escapeHtml(totalFormatted)}</td>
         </tr>
       </tbody>
     </table>
@@ -233,77 +270,79 @@ export function printClientReceipt(invoice: ClientInvoice): void {
     <div class="totals">
       <div class="total-row">
         <span>Subtotal</span>
-        <span>$${(invoice.total_paid ?? 0).toFixed(2)}</span>
+        <span>${escapeHtml(totalFormatted)}</span>
       </div>
       <div class="total-row">
-        <span>Tax & Processing</span>
+        <span>Tax &amp; Processing</span>
         <span>$0.00</span>
       </div>
       <div class="total-row grand">
         <span>Total Paid (USD)</span>
-        <span>$${(invoice.total_paid ?? 0).toFixed(2)}</span>
+        <span>${escapeHtml(totalFormatted)}</span>
       </div>
     </div>
 
     <div class="footer">
-      Thank you for choosing NutriPlatform. This receipt serves as proof of payment.<br/>
-      For billing inquiries, contact support at support@nutriplatform.local
+      Thank you for choosing ${escapeHtml(BRAND_NAME)}. This receipt serves as proof of payment.<br/>
+      For billing inquiries, contact support at ${escapeHtml(BILLING_SUPPORT_EMAIL)}
     </div>
   `;
 
-  triggerPrintWindow(`Receipt_${invoice.transaction_number || invoice.id}`, content);
+  triggerPrintWindow(`${BRAND_NAME}_Receipt_${invoice.transaction_number || invoice.id}`, content);
 }
 
 export function printNutritionistStatement(invoice: NutritionistInvoice): void {
-  toast.info("Generating earnings statement...");
-  const dateFormatted = new Date(invoice.created_at).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
+  toast.info("Opening printable earnings statement...");
+  const created = new Date(invoice.created_at);
+  const dateFormatted = Number.isNaN(created.getTime())
+    ? "—"
+    : created.toLocaleDateString("en-US", {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      });
 
-  const itemName =
-    invoice.item_type?.toUpperCase() === "CONSULTATION"
-      ? "Nutritional Consultation Session"
-      : invoice.item_type?.toUpperCase() === "SUBSCRIPTION"
-      ? "Client Subscription Revenue Share"
-      : "Personalized Meal Plan Purchase";
-
-  const totalPaid = invoice.total_paid ?? 0;
-  const commissionRate = invoice.commission_rate ?? 20;
+  const itemName = resolveItemName(invoice.item_type, true);
+  const totalPaid = Number(invoice.total_paid ?? 0);
+  const commissionRate = Number(invoice.commission_rate ?? 20);
   const commissionFee = totalPaid * (commissionRate / 100);
-  const netEarnings = invoice.net_earnings ?? totalPaid - commissionFee;
+  const netEarnings = Number(invoice.net_earnings ?? totalPaid - commissionFee);
+
+  const txNumber = escapeHtml(invoice.transaction_number || `TRX-${invoice.id}`);
+  const clientLabel = escapeHtml(
+    invoice.client_username ? `@${invoice.client_username}` : "Client"
+  );
 
   const content = `
     <div class="header">
       <div>
-        <div class="brand">SVMB NutriPlatform</div>
+        <div class="brand">${escapeHtml(BRAND_NAME)}</div>
         <div class="brand-sub">Practitioner Earnings Statement</div>
       </div>
       <div>
         <div class="doc-title">EARNINGS STATEMENT</div>
         <div style="text-align: right; margin-top: 6px;">
-          <span class="badge">Disbursed / Credited</span>
+          <span class="badge">Credited</span>
         </div>
       </div>
     </div>
 
     <div class="meta-grid">
       <div class="meta-item">
-        <label>Transaction Reference</label>
-        <span style="font-family: monospace;">${invoice.transaction_number || "TRX-" + invoice.id}</span>
+        <span class="label">Transaction Reference</span>
+        <span class="val" style="font-family: monospace;">${txNumber}</span>
       </div>
       <div class="meta-item">
-        <label>Disbursement Date</label>
-        <span>${dateFormatted}</span>
+        <span class="label">Statement Date</span>
+        <span class="val">${escapeHtml(dateFormatted)}</span>
       </div>
       <div class="meta-item">
-        <label>Client Reference</label>
-        <span>${invoice.client_username ? "@" + invoice.client_username : "Client"}</span>
+        <span class="label">Client Reference</span>
+        <span class="val">${clientLabel}</span>
       </div>
       <div class="meta-item">
-        <label>Platform Commission Rate</label>
-        <span>${commissionRate}%</span>
+        <span class="label">Platform Commission Rate</span>
+        <span class="val">${escapeHtml(commissionRate)}%</span>
       </div>
     </div>
 
@@ -312,16 +351,16 @@ export function printNutritionistStatement(invoice: NutritionistInvoice): void {
         <tr>
           <th>Service Item</th>
           <th>Gross Paid</th>
-          <th>Platform Fee (${commissionRate}%)</th>
+          <th>Platform Fee (${escapeHtml(commissionRate)}%)</th>
           <th style="text-align: right;">Net Earnings</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td><strong>${itemName}</strong></td>
-          <td>$${totalPaid.toFixed(2)}</td>
-          <td style="color: #dc2626;">-$${commissionFee.toFixed(2)}</td>
-          <td style="text-align: right; font-weight: 700; color: #059669;">$${netEarnings.toFixed(2)}</td>
+          <td><strong>${escapeHtml(itemName)}</strong></td>
+          <td>${escapeHtml(formatCurrency(totalPaid))}</td>
+          <td style="color: #dc2626;">-${escapeHtml(formatCurrency(commissionFee))}</td>
+          <td style="text-align: right; font-weight: 700; color: #047857;">${escapeHtml(formatCurrency(netEarnings))}</td>
         </tr>
       </tbody>
     </table>
@@ -329,23 +368,23 @@ export function printNutritionistStatement(invoice: NutritionistInvoice): void {
     <div class="totals">
       <div class="total-row">
         <span>Gross Billed</span>
-        <span>$${totalPaid.toFixed(2)}</span>
+        <span>${escapeHtml(formatCurrency(totalPaid))}</span>
       </div>
       <div class="total-row">
-        <span>Platform Commission (${commissionRate}%)</span>
-        <span style="color: #dc2626;">-$${commissionFee.toFixed(2)}</span>
+        <span>Platform Commission (${escapeHtml(commissionRate)}%)</span>
+        <span style="color: #dc2626;">-${escapeHtml(formatCurrency(commissionFee))}</span>
       </div>
       <div class="total-row grand">
-        <span>Net Practitioner Payout</span>
-        <span>$${netEarnings.toFixed(2)}</span>
+        <span>Net Practitioner Earnings</span>
+        <span>${escapeHtml(formatCurrency(netEarnings))}</span>
       </div>
     </div>
 
     <div class="footer">
-      SVMB NutriPlatform Practitioner Finance & Tax Reporting.<br/>
+      ${escapeHtml(BRAND_NAME)} Practitioner Finance &amp; Tax Reporting.<br/>
       Net funds are deposited according to your configured practitioner payout schedule.
     </div>
   `;
 
-  triggerPrintWindow(`Statement_${invoice.transaction_number || invoice.id}`, content);
+  triggerPrintWindow(`${BRAND_NAME}_Statement_${invoice.transaction_number || invoice.id}`, content);
 }

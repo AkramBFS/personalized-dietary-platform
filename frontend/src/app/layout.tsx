@@ -1,9 +1,14 @@
 import "./globals.css";
+import type { Metadata } from "next";
 import { Syne, Space_Grotesk } from "next/font/google";
 import { bootstrapLookups } from "@/lib/lookups";
 import { FloatingChatbot } from "@/components/dashboard/shared/FloatingChatbot";
 import { ChatbotProvider } from "@/context/ChatbotContext";
 import { Toaster } from "sonner";
+import { ThemeProvider } from "@/components/theme-provider";
+import SmoothScrolling from "@/components/SmoothScrolling";
+import { MotionProvider } from "@/components/MotionProvider";
+import { BRAND_NAME, BRAND_TAGLINE } from "@/lib/brand";
 
 const syne = Syne({
   subsets: ["latin"],
@@ -17,14 +22,14 @@ const spaceGrotesk = Space_Grotesk({
   display: "swap",
 });
 
-export const metadata = {
-  title: "Dieton",
+export const metadata: Metadata = {
+  title: {
+    default: `${BRAND_NAME} — ${BRAND_TAGLINE}`,
+    template: `%s | ${BRAND_NAME}`,
+  },
   description:
-    "A web application for managing and tracking your fitness goals and calorie intake.",
+    "SVMB helps you track nutrition with AI meal analysis, follow personalized meal plans, and connect with certified nutritionists.",
 };
-
-import { ThemeProvider } from "@/components/theme-provider";
-import SmoothScrolling from "@/components/SmoothScrolling";
 
 // Bootstrap lookup data on server startup
 bootstrapLookups().catch((err) =>
@@ -40,9 +45,9 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`h-full ${syne.variable} ${spaceGrotesk.variable}`}
+      className={`min-h-dvh ${syne.variable} ${spaceGrotesk.variable}`}
     >
-      <body className="h-full flex flex-col">
+      <body className="min-h-dvh flex flex-col">
         <ThemeProvider
           attribute="data-theme"
           defaultTheme="system"
@@ -50,13 +55,17 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <ChatbotProvider>
-            <SmoothScrolling>
-              <main className="flex-grow">{children}</main>
-            </SmoothScrolling>
-            <FloatingChatbot />
-            <Toaster richColors position="top-right" />
-          </ChatbotProvider>
+          <MotionProvider>
+            <ChatbotProvider>
+              <SmoothScrolling>
+                <div className="flex min-h-dvh flex-col flex-grow">
+                  {children}
+                </div>
+              </SmoothScrolling>
+              <FloatingChatbot />
+              <Toaster richColors closeButton position="bottom-right" />
+            </ChatbotProvider>
+          </MotionProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -1,5 +1,6 @@
 import api, { unwrapResponse } from "./api";
 import { getUserFacingErrorMessage } from "./errorMessages";
+import { BRAND_ASSISTANT_NAME } from "./brand";
 
 export const sendChatMessage = async (message: string): Promise<string> => {
   try {
@@ -10,12 +11,12 @@ export const sendChatMessage = async (message: string): Promise<string> => {
       return data.reply;
     }
 
-    return "Received an unexpected response from NutriBot.";
+    return `Received an unexpected response from ${BRAND_ASSISTANT_NAME}.`;
   } catch (error: unknown) {
     throw new Error(
       getUserFacingErrorMessage(
         error,
-        "NutriBot is temporarily unavailable. Please try again shortly."
+        `${BRAND_ASSISTANT_NAME} is temporarily unavailable. Please try again shortly.`
       )
     );
   }

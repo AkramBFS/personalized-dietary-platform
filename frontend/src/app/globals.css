@@ -5,15 +5,15 @@
 @custom-variant dark (&:is([data-theme='dark'] *, [data-theme='special'] *));
 
 @theme inline {
-  /* Dynamic colors using CSS variables defined in :root */
+  /* Core Semantic Color Tokens */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
 
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
 
-  --color-popover: var(--card);
-  --color-popover-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
 
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
@@ -29,6 +29,14 @@
 
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-bg: var(--warning-bg);
+
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-bg: var(--success-bg);
 
   --color-button-primary: var(--button-primary);
   --color-button-primary-foreground: var(--button-primary-foreground);
@@ -46,9 +54,19 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* Special tokens */
-  --color-brand: #3DDC97;
-  /* Locked brand color */
+  /* Sidebar Tokens */
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Adaptive Brand Tokens (WCAG AA compliant in every theme) */
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
 
   /* Macro Tracking Colors */
   --color-calories: var(--calories);
@@ -57,9 +75,14 @@
   --color-fats: var(--fats);
   --color-progress-track: var(--progress-track);
 
-  --radius-sm: 0.75rem;
-  --radius-md: 1rem;
-  --radius-lg: 1.5rem;
+  /* Strictly Monotonic Border Radius Scale */
+  --radius-xs: 0.25rem;   /* 4px */
+  --radius-sm: 0.375rem;  /* 6px — badges, checkboxes */
+  --radius-md: 0.5rem;    /* 8px — buttons, inputs, selects */
+  --radius-lg: 0.75rem;   /* 12px — nested panels, dropdowns */
+  --radius-xl: 1rem;      /* 16px — cards, modals, drawers */
+  --radius-2xl: 1.25rem;  /* 20px — feature showcases */
+  --radius-3xl: 1.5rem;   /* 24px — marketing hero surfaces */
   --radius-sheet: var(--sheet-radius);
 
   --color-canvas-deep: var(--canvas-deep);
@@ -69,205 +92,248 @@
 
   --shadow-brand: var(--shadow-brand-val);
 
-  --font-sans: var(--font-space-grotesk), system-ui, sans-serif;
+  /* Typography Families */
+  --font-sans: var(--font-space-grotesk), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: var(--font-syne), var(--font-space-grotesk), system-ui, sans-serif;
 }
 
 :root {
-  /* LIGHT MODE */
-  --background: #f9fafb;
-  /* bg-gray-50 */
-  --foreground: #111827;
-  /* gray-900 */
+  /* LIGHT MODE — WCAG 2.2 AA verified */
+  --background: #f8fafc;
+  --foreground: #0f172a;
 
   --card: #ffffff;
-  --card-foreground: #111827;
+  --card-foreground: #0f172a;
 
-  --primary: #059669;
-  /* emerald-600 */
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+
+  --primary: #047857;
   --primary-foreground: #ffffff;
 
-  --secondary: #f3f4f6;
-  /* gray-100 */
-  --secondary-foreground: #4b5563;
-  /* gray-600 */
+  --brand: #047857;
+  --brand-foreground: #ffffff;
 
-  --muted: #f3f4f6;
-  --muted-foreground: rgba(17, 24, 39, 0.7);
-  /* 70% opacity */
+  --secondary: #f1f5f9;
+  --secondary-foreground: #334155;
+
+  --muted: #f1f5f9;
+  --muted-foreground: #475569;
 
   --accent: #ecfdf5;
-  /* emerald-50 */
-  --accent-foreground: #10b981;
-  /* emerald-500 */
+  --accent-foreground: #065f46;
 
-  --destructive: #f87171;
-  /* red-400 */
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
+
+  --warning: #b45309;
+  --warning-foreground: #78350f;
+  --warning-bg: #fef3c7;
+
+  --success: #047857;
+  --success-foreground: #065f46;
+  --success-bg: #ecfdf5;
 
   /* LIGHT MODE BUTTONS */
   --button-primary: #047857;
   --button-primary-foreground: #ffffff;
-  --button-secondary: #f3f4f6;
-  --button-secondary-foreground: #4b5563;
+  --button-secondary: #f1f5f9;
+  --button-secondary-foreground: #0f172a;
   --button-accent: #ecfdf5;
-  --button-accent-foreground: #047857;
+  --button-accent-foreground: #065f46;
   --button-destructive: #dc2626;
   --button-destructive-foreground: #ffffff;
 
-  /* MACRO COLORS - LIGHT */
-  --calories: #059669;
-  /* primary */
+  /* MACRO COLORS — LIGHT */
+  --calories: #047857;
   --protein: #0284c7;
-  /* sky-600 */
   --carbs: #ea580c;
-  /* orange-600 */
   --fats: #7c3aed;
-  /* violet-600 */
-  --progress-track: #e5e7eb;
-  /* gray-200 */
+  --progress-track: #e2e8f0;
 
-  --border: #dddddd;
-  /* gray-100 */
-  --input: #e5e7eb;
-  /* gray-200 */
-  --ring: #059669;
+  --border: #cbd5e1;
+  --input: #94a3b8;
+  --ring: #047857;
 
-  --shadow-brand-val: 0 4px 12px 0 rgba(97, 221, 163, 0.15);
+  /* SIDEBAR — LIGHT */
   --sidebar-background: #ffffff;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0f172a;
+  --sidebar-primary: #047857;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #ecfdf5;
+  --sidebar-accent-foreground: #065f46;
+  --sidebar-border: #cbd5e1;
+  --sidebar-ring: #047857;
 
-  --canvas-deep: #010A0C;
-  --ember: #D8A06E;
-  --ember-foreground: #01181D;
+  --shadow-brand-val: 0 4px 12px 0 rgba(4, 120, 87, 0.14);
+
+  --canvas-deep: #010a0c;
+  --ember: #d8a06e;
+  --ember-foreground: #01181d;
   --hero-bleed-edge: #002027;
-  --sheet-radius: 3rem;
+  --sheet-radius: 1.5rem;
 }
 
 [data-theme='dark'] {
-  --background: #12161b;
-  --foreground: #ffffff;
+  /* DARK MODE — WCAG 2.2 AA verified */
+  --background: #0f1419;
+  --foreground: #f8fafc;
 
-  --card: #1a2027;
-  --card-foreground: #ffffff;
+  --card: #171e26;
+  --card-foreground: #f8fafc;
 
-  --primary: #34D399;
-  /* emerald-400 */
-  --primary-foreground: #000000;
+  --popover: #171e26;
+  --popover-foreground: #f8fafc;
 
-  --secondary: #1f2937;
-  /* gray-800 */
-  --secondary-foreground: #f9fafb;
+  --primary: #34d399;
+  --primary-foreground: #022c22;
 
-  --muted: #1f2937;
-  --muted-foreground: rgba(255, 255, 255, 0.7);
-  /* 70% opacity */
+  --brand: #3ddc97;
+  --brand-foreground: #021b14;
 
-  --accent: #1f2937;
-  /* emerald-900 */
-  --accent-foreground: #34D399;
-  /* emerald-400 */
+  --secondary: #1e293b;
+  --secondary-foreground: #e2e8f0;
 
-  --destructive: #ef4444;
-  /* red-500 */
-  --destructive-foreground: #ffffff;
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+
+  --accent: #133a32;
+  --accent-foreground: #6ee7b7;
+
+  --destructive: #f87171;
+  --destructive-foreground: #1f0707;
+
+  --warning: #fbbf24;
+  --warning-foreground: #fef3c7;
+  --warning-bg: rgba(180, 83, 9, 0.25);
+
+  --success: #34d399;
+  --success-foreground: #d1fae5;
+  --success-bg: rgba(4, 120, 87, 0.25);
 
   /* DARK MODE BUTTONS */
-  --button-primary: #34D399;
-  --button-primary-foreground: #000000;
-  --button-secondary: #1f2937;
-  --button-secondary-foreground: #f9fafb;
-  --button-accent: #064E3B;
-  --button-accent-foreground: #34D399;
-  --button-destructive: #ef4444;
+  --button-primary: #34d399;
+  --button-primary-foreground: #022c22;
+  --button-secondary: #1e293b;
+  --button-secondary-foreground: #f8fafc;
+  --button-accent: #133a32;
+  --button-accent-foreground: #6ee7b7;
+  --button-destructive: #dc2626;
   --button-destructive-foreground: #ffffff;
 
-  /* MACRO COLORS - DARK */
-  --calories: #34D399;
-  /* primary */
+  /* MACRO COLORS — DARK */
+  --calories: #34d399;
   --protein: #38bdf8;
-  /* sky-400 */
   --carbs: #fb923c;
-  /* orange-400 */
   --fats: #a78bfa;
-  /* violet-400 */
-  --progress-track: #12161b;
-  /* darker than card background to look like a groove */
+  --progress-track: #0f1419;
 
-  --border: #1f2937;
-  /* gray-800 */
-  --input: #374151;
-  /* gray-700 */
-  --ring: #3DDC97;
-  --sidebar-background: #1a2027;
+  --border: #2a3544;
+  --input: #5b6b7f;
+  --ring: #3ddc97;
 
-  --canvas-deep: #010A0C;
-  --ember: #D8A06E;
-  --ember-foreground: #01181D;
+  /* SIDEBAR — DARK */
+  --sidebar-background: #171e26;
+  --sidebar: #171e26;
+  --sidebar-foreground: #f8fafc;
+  --sidebar-primary: #34d399;
+  --sidebar-primary-foreground: #022c22;
+  --sidebar-accent: #133a32;
+  --sidebar-accent-foreground: #6ee7b7;
+  --sidebar-border: #2a3544;
+  --sidebar-ring: #3ddc97;
+
+  --shadow-brand-val: 0 4px 12px 0 rgba(52, 211, 153, 0.16);
+
+  --canvas-deep: #010a0c;
+  --ember: #d8a06e;
+  --ember-foreground: #01181d;
   --hero-bleed-edge: #002027;
-  --sheet-radius: 3rem;
+  --sheet-radius: 1.5rem;
 }
 
 [data-theme='special'] {
+  /* SPECIAL MODE (SVMB Deep Teal) — WCAG 2.2 AA verified */
   --background: #002027;
-  /* Base color, gradient applied via utility */
-  --foreground: #ffffff;
+  --foreground: #f8fafc;
 
-  --card: #0D3239;
-  --card-foreground: #cce8e7;
+  --card: #0b2d34;
+  --card-foreground: #e6f4f3;
 
-  --primary: #3DDC97;
-  --primary-foreground: #00161c;
+  --popover: #0b2d34;
+  --popover-foreground: #e6f4f3;
 
-  --secondary: #0D3239;
-  --secondary-foreground: #3DDC97;
+  --primary: #3ddc97;
+  --primary-foreground: #001a1f;
 
-  --muted: #051b20;
-  --muted-foreground: rgba(255, 255, 255, 0.7);
-  /* 70% opacity */
+  --brand: #3ddc97;
+  --brand-foreground: #001a1f;
 
-  --accent: #15464E;
-  --accent-foreground: #ffffff;
+  --secondary: #103942;
+  --secondary-foreground: #c8efe0;
+
+  --muted: #062127;
+  --muted-foreground: #a3c4cb;
+
+  --accent: #144650;
+  --accent-foreground: #7bf0be;
 
   --destructive: #f87171;
-  --destructive-foreground: #ffffff;
+  --destructive-foreground: #1f0707;
+
+  --warning: #fbbf24;
+  --warning-foreground: #fef3c7;
+  --warning-bg: rgba(180, 83, 9, 0.28);
+
+  --success: #3ddc97;
+  --success-foreground: #d1fae5;
+  --success-bg: rgba(4, 120, 87, 0.3);
 
   /* SPECIAL MODE BUTTONS */
-  --button-primary: #3DDC97;
-  --button-primary-foreground: #00161c;
-  --button-secondary: #0D3239;
-  --button-secondary-foreground: #3DDC97;
-  --button-accent: #15464E;
+  --button-primary: #3ddc97;
+  --button-primary-foreground: #001a1f;
+  --button-secondary: #103942;
+  --button-secondary-foreground: #c8efe0;
+  --button-accent: #144650;
   --button-accent-foreground: #ffffff;
-  --button-destructive: #f87171;
+  --button-destructive: #dc2626;
   --button-destructive-foreground: #ffffff;
 
-  /* MACRO COLORS - SPECIAL */
-  --calories: #3DDC97;
-  /* primary */
+  /* MACRO COLORS — SPECIAL */
+  --calories: #3ddc97;
   --protein: #38bdf8;
-  /* distinct sky blue */
   --carbs: #fbbf24;
-  /* soft warm amber */
   --fats: #c084fc;
-  /* vibrant purple to pop against the dark green */
   --progress-track: #051b20;
-  /* Slightly darker than #0D3239 card background to fix blending issue */
 
-  --border: #15464E;
-  --input: #072b31;
-  --ring: #3DDC97;
+  --border: #1c525c;
+  --input: #3d7a85;
+  --ring: #3ddc97;
 
-  /* Special tokens */
-  --canvas-deep: #010A0C;
-  --ember: #D8A06E;
-  --ember-foreground: #01181D;
+  /* SIDEBAR — SPECIAL */
+  --sidebar-background: #0b2d34;
+  --sidebar: #0b2d34;
+  --sidebar-foreground: #f8fafc;
+  --sidebar-primary: #3ddc97;
+  --sidebar-primary-foreground: #001a1f;
+  --sidebar-accent: #144650;
+  --sidebar-accent-foreground: #7bf0be;
+  --sidebar-border: #1c525c;
+  --sidebar-ring: #3ddc97;
+
+  --shadow-brand-val: 0 4px 12px 0 rgba(61, 220, 151, 0.16);
+
+  --canvas-deep: #010a0c;
+  --ember: #d8a06e;
+  --ember-foreground: #01181d;
   --hero-bleed-edge: #002027;
-  --sheet-radius: 3rem;
+  --sheet-radius: 1.5rem;
 
   /* Gradients for special mode */
   --bg-main-gradient: linear-gradient(to bottom, #052023, var(--background), #052025);
-  --bg-hero-gradient: linear-gradient(to right, #082E35, #0D3239);
-  --btn-primary-gradient: linear-gradient(to right, #61dda3, #5dd9d8);
-  --sidebar-background: #0D3239;
+  --bg-hero-gradient: linear-gradient(to right, #082e35, #0d3239);
+  --btn-primary-gradient: linear-gradient(to right, #3ddc97, #5dd9d8);
 }
 
 @layer base {
@@ -275,14 +341,30 @@
     @apply border-border outline-ring/50;
   }
 
+  html {
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
   body {
-    @apply bg-background text-foreground bg-main-app;
+    @apply bg-background text-foreground bg-main-app antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;
-    font-family: var(--font-space-grotesk), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-family: var(--font-sans);
+  }
+
+  section[id],
+  div[id],
+  article[id] {
+    scroll-margin-top: 6rem;
   }
 }
 
-/* Special Mode Utility Classes */
+/* Theme-Aware Utility Classes */
 @utility bg-main-app {
   background-image: var(--bg-main-gradient, none);
 }
@@ -292,29 +374,57 @@
 }
 
 @utility bg-btn-primary {
+  background-color: var(--button-primary);
+  color: var(--button-primary-foreground);
   background-image: var(--btn-primary-gradient, none);
 }
 
-/* Custom Scrollbar - The "Mint Glow" */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
+/* Subtle Accessible Scrollbars (never hidden globally) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 
-.custom-scrollbar::-webkit-scrollbar-track {
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
   background: transparent;
 }
 
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted-foreground);
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background-color: #50CD95;
-  border-radius: 10px;
+  background-color: var(--primary);
+  border-radius: 9999px;
 }
 
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: #3EAD88;
-}
+/* Print Baseline for Invoices & Statements */
+@media print {
+  aside,
+  header,
+  nav,
+  footer,
+  [data-no-print="true"] {
+    display: none !important;
+  }
 
-
-/* Hide scrollbar for Chrome, Safari and Opera */
-*::-webkit-scrollbar {
-  display: none;
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
 }

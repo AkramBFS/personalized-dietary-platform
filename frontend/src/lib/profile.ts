@@ -24,7 +24,7 @@ export async function getProfileIdentity(role?: UserRole | null): Promise<Curren
     return {
       role: "high_admin",
       username: sessionUser?.username || "Admin",
-      email: sessionUser?.email || "admin@example.com",
+      email: sessionUser?.email || "",
     };
   }
 
