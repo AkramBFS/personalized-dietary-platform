@@ -163,3 +163,13 @@ Because new domains/inboxes should never be invented, the following existing add
 - **Live AI Calorie Tracker Celery Worker Latency:** Verified hook polling/abort stability and error paths via `useAICalorieTracker.test.tsx` (7/7), without a live ML worker.
 - **Cloudflare Turnstile Production Verification:** Widget mounting and token forwarding implemented in `login.tsx`, but server-side enforcement requires production Turnstile keys.
 - **Physical iOS Safari Testing:** Safe-area insets, mobile Safari viewport/zoom behavior, and native popup-blocker behavior on `window.open` PDF receipts could not be tested on physical iOS hardware.
+
+---
+
+## 6. Post-Review Owner Tweaks (Applied)
+
+Following the owner's live visual review, the following refinements were applied and re-verified (`tsc`, `eslint`, Vitest 83/83, `next build` 64/64, Playwright `auth-flow` 5/5, and targeted screenshots):
+
+- **Landing Navbar Scroll Choreography & Transparency (`frontend/src/components/layout/navbar.tsx`):** Preserved the updated navigation layout, `Services` dropdown, and mobile drawer while restoring the original dual-header GSAP ScrollTrigger behavior — State A (`bg-transparent`) fades and slides out cleanly across `end: "200px top"` (`scrub: 0.5`), leaving the scroll-to-play hero unobstructed, and State B (transparent frosted glass pill `bg-white/80 dark:bg-white/10 backdrop-blur-md`) reappears at `end: "+=5200"` on `#hero-ai-section`.
+- **Original Refined Brand Logos Restored (`frontend/public/branding/logo.svg`, `logo2.svg`, `frontend/src/components/layout/logo.tsx`):** Restored the exact original `logo.svg` and `logo2.svg` artwork byte-for-byte from pre-audit HEAD (`746680ed`) and reverted `<Logo />` sizing (`h-5 w-auto`) and `<LogoIcon />` gradient (`#0e9859` → `#75a266`) across all navbars, footers, auth pages, sidebars, loading, and fallback views.
+- **Login Dark-Mode Background Fix (`frontend/src/components/auth/login.tsx`):** Switched theme asset selection from `theme` to `resolvedTheme` (`theme === "special" ? "special" : (resolvedTheme ?? "light")`) so OS dark-mode users (`theme === "system"`) receive `login-bg3.png` and `login-div3.png` instead of falling back to the light-mode mint images, removed the blurring `bg-background/40 backdrop-blur-[2px]` overlay veil, and restored `md:h-[600px]` / `rounded-3xl` framing on the login card.

@@ -16,22 +16,22 @@ export const Logo = ({
       <Image
         src="/branding/logo2.svg"
         alt={BRAND_NAME}
-        width={140}
-        height={29}
+        width={120}
+        height={32}
         priority
         className={cn(
-          "h-6 w-auto",
+          "h-5 w-auto",
           forceLight ? "block" : forceDark ? "hidden" : "block dark:hidden",
         )}
       />
       <Image
         src="/branding/logo.svg"
         alt={BRAND_NAME}
-        width={140}
-        height={29}
+        width={120}
+        height={32}
         priority
         className={cn(
-          "h-6 w-auto",
+          "h-5 w-auto",
           forceDark ? "block" : forceLight ? "hidden" : "hidden dark:block",
         )}
       />
@@ -56,6 +56,7 @@ export const LogoIcon = ({
       aria-hidden="true"
       className={cn("size-5 text-foreground", className)}
     >
+      {/* Translating down by 0.5 centers the 23-unit-tall shape perfectly in the 24-unit canvas */}
       <g transform="translate(0, 0.5)">
         <path
           d="
@@ -81,9 +82,22 @@ export const LogoIcon = ({
         A 2 2 0 0 0 4 21 
         Z
       "
-          fill={uniColor ? "currentColor" : "var(--primary)"}
+          fill={uniColor ? "currentColor" : "url(#logo-gradient)"}
         />
       </g>
+      <defs>
+        <linearGradient
+          id="logo-gradient"
+          x1="12"
+          y1="0"
+          x2="12"
+          y2="24"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop stopColor="#0e9859" />
+          <stop offset="1" stopColor="#75a266" />
+        </linearGradient>
+      </defs>
     </svg>
   );
 };

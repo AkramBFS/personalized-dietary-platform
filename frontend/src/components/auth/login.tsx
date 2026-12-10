@@ -317,14 +317,17 @@ export default function LoginPage() {
     }
   };
 
+  const activeTheme =
+    theme === "special" ? "special" : (resolvedTheme ?? "light");
+
   let bgImage = "/branding/login-bg.jpg";
   let divImage = "/branding/login-div.jpg";
 
   if (mounted) {
-    if (theme === "special") {
+    if (activeTheme === "special") {
       bgImage = "/branding/login-bg2.png";
       divImage = "/branding/login-div2.png";
-    } else if (theme === "dark") {
+    } else if (activeTheme === "dark") {
       bgImage = "/branding/login-bg3.png";
       divImage = "/branding/login-div3.png";
     }
@@ -332,7 +335,10 @@ export default function LoginPage() {
 
   return (
     <main className="relative flex min-h-dvh w-full items-center justify-center overflow-x-hidden px-4 py-16">
-      <div className="absolute inset-0 -z-10">
+      <div
+        key={bgImage}
+        className="absolute inset-0 -z-10 transition-opacity duration-500"
+      >
         <Image
           src={bgImage}
           alt=""
@@ -340,7 +346,6 @@ export default function LoginPage() {
           priority
           className="object-cover"
         />
-        <div className="absolute inset-0 bg-background/40 backdrop-blur-[2px]" />
       </div>
 
       <div className="fixed top-4 right-4 z-50 flex items-center gap-3 sm:top-6 sm:right-6">
@@ -357,11 +362,12 @@ export default function LoginPage() {
         </div>
       </div>
 
-      <div className="relative flex w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-lg md:min-h-[560px] md:flex-row">
+      <div className="relative flex w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-border bg-card shadow-lg md:h-[600px] md:flex-row">
         <div
-          className="relative hidden md:block md:w-2/5 bg-cover bg-center"
+          className="relative hidden md:block md:w-2/5 bg-cover bg-center transition-all duration-500"
           style={{
             backgroundImage: `url('${divImage}')`,
+            backgroundBlendMode: "overlay",
           }}
           aria-hidden="true"
         />
