@@ -191,13 +191,13 @@ export default function UnifiedHeroSection() {
 
   const [hoveredFood, setHoveredFood] = useState<FoodLayer | null>(null);
   const [pinnedFood, setPinnedFood] = useState<FoodLayer | null>(null);
+  const [lastActiveFood, setLastActiveFood] = useState<FoodLayer | null>(null);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const [hudSize, setHudSize] = useState({ width: 0, height: 0 });
-  const lastActiveFood = useRef<FoodLayer | null>(null);
 
   const activeFood = pinnedFood ?? hoveredFood;
-  if (activeFood) lastActiveFood.current = activeFood;
+  const maskFood = activeFood ?? lastActiveFood;
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -371,6 +371,7 @@ export default function UnifiedHeroSection() {
   );
 
   const toggleSelectFood = (food: FoodLayer) => {
+    setLastActiveFood(food);
     setPinnedFood((prev) => (prev?.id === food.id ? null : food));
   };
 
@@ -723,9 +724,9 @@ export default function UnifiedHeroSection() {
           <defs>
             <mask id="food-mask">
               <rect x="0" y="0" width="1920" height="1080" fill="white" />
-              {(activeFood || lastActiveFood.current) && (
+              {maskFood && (
                 <path
-                  d={activeFood?.path || lastActiveFood.current?.path}
+                  d={maskFood.path}
                   fill="black"
                 />
               )}
@@ -762,9 +763,15 @@ export default function UnifiedHeroSection() {
                     ? "fill-primary/15 stroke-primary stroke-[2px] opacity-100"
                     : "fill-transparent stroke-primary/30 stroke-[0.75px] hover:fill-primary/10"
                 }`}
-                onMouseEnter={() => setHoveredFood(food)}
+                onMouseEnter={() => {
+                  setHoveredFood(food);
+                  setLastActiveFood(food);
+                }}
                 onMouseLeave={() => setHoveredFood(null)}
-                onFocus={() => setHoveredFood(food)}
+                onFocus={() => {
+                  setHoveredFood(food);
+                  setLastActiveFood(food);
+                }}
                 onBlur={() => setHoveredFood(null)}
                 onClick={() => toggleSelectFood(food)}
                 onKeyDown={(e) => {

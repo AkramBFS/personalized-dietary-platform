@@ -176,7 +176,6 @@ function LanguageMultiSelect({
         type="button"
         aria-expanded={isOpen}
         aria-haspopup="listbox"
-        aria-invalid={Boolean(error)}
         onClick={() => setIsOpen((prev) => !prev)}
         className="mt-1.5 flex h-11 w-full items-center justify-between rounded-lg border border-input bg-background px-3 text-sm text-foreground transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >

@@ -43,9 +43,12 @@ export function ChatbotProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessagesState] = useState<ChatMessage[]>([]);
 
-  // Load from sessionStorage on mount
+  // Load from sessionStorage after hydration without triggering cascading effect renders
   useEffect(() => {
-    setMessagesState(loadMessages());
+    const id = window.setTimeout(() => {
+      setMessagesState(loadMessages());
+    }, 0);
+    return () => window.clearTimeout(id);
   }, []);
 
   const openChatbot = () => setIsOpen(true);

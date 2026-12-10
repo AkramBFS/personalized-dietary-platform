@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
@@ -295,13 +295,15 @@ function NotificationsTab() {
   );
 }
 
-function AppearanceTab() {
-  const [mounted, setMounted] = useState(false);
-  const { setTheme, theme } = useTheme();
+const emptySubscribe = () => () => {};
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+function AppearanceTab() {
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+  const { setTheme, theme } = useTheme();
 
   const themes = [
     {

@@ -46,11 +46,15 @@ export async function bootstrapLookups(): Promise<void> {
         api.get("/lookup/diets/").catch(() => ({ data: [] })),
       ]);
 
-      const extractData = (res: any) => {
-        if (!res || !res.data) return [];
-        if (Array.isArray(res.data)) return res.data;
-        if (res.data && Array.isArray(res.data.results)) return res.data.results;
-        if (res.data && Array.isArray(res.data.data)) return res.data.data;
+      const extractData = (res: unknown): LookupItem[] => {
+        if (!res || typeof res !== "object" || !("data" in res)) return [];
+        const payload = (res as { data: unknown }).data;
+        if (Array.isArray(payload)) return payload as LookupItem[];
+        if (payload && typeof payload === "object") {
+          const obj = payload as { results?: unknown; data?: unknown };
+          if (Array.isArray(obj.results)) return obj.results as LookupItem[];
+          if (Array.isArray(obj.data)) return obj.data as LookupItem[];
+        }
         return [];
       };
 

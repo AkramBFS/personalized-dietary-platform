@@ -84,7 +84,12 @@ export interface DashboardStats {
 
 export async function getDashboardStats(): Promise<DashboardStats> {
   const response = await api.get("lookup/admin/dashboard/");
-  const raw = unwrapEnvelope(response.data) as any;
+  const raw = unwrapEnvelope(response.data) as {
+    users?: { total?: number; clients?: number; nutritionists?: number };
+    pending_approvals?: number;
+    pending_plans?: number;
+    unresolved_inquiries?: number;
+  };
 
   // Map API response to interface
   return {
@@ -169,9 +174,9 @@ export async function getModerationPlans(status?: string): Promise<ModerationPla
   return Array.isArray(data) ? data : data.results ?? [];
 }
 
-export async function getPlanDetail(id: number): Promise<any> {
+export async function getPlanDetail(id: number): Promise<Record<string, unknown>> {
   const response = await api.get(`lookup/admin/plans/${id}/`);
-  return unwrapEnvelope(response.data);
+  return unwrapEnvelope<Record<string, unknown>>(response.data);
 }
 
 export async function approvePlan(id: number): Promise<void> {
@@ -233,9 +238,9 @@ export async function getAdminInquiries(status?: string): Promise<InquiryTicket[
   return Array.isArray(data) ? data : data.results ?? [];
 }
 
-export async function getInquiryDetail(id: number): Promise<any> {
+export async function getInquiryDetail(id: number): Promise<InquiryTicket> {
   const response = await api.get(`lookup/admin/inquiries/${id}/`);
-  return unwrapEnvelope(response.data);
+  return unwrapEnvelope<InquiryTicket>(response.data);
 }
 
 export async function banUser(id: number, is_banned: boolean): Promise<void> {

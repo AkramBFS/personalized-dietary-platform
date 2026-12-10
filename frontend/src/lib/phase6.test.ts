@@ -41,12 +41,12 @@ describe("Phase 6 Code Quality, Performance & Architecture", () => {
   describe("FE-022: Next.js Image Configuration & Optimization", () => {
     it("includes local backend origins in images.remotePatterns", () => {
       const patterns = nextConfig.images?.remotePatterns || [];
-      const hosts = patterns.map((p: any) => p.hostname);
+      const hosts = patterns.map((p) => p.hostname);
       expect(hosts).toContain("images.unsplash.com");
       expect(hosts).toContain("127.0.0.1");
       expect(hosts).toContain("localhost");
 
-      const localPattern = patterns.find((p: any) => p.hostname === "127.0.0.1");
+      const localPattern = patterns.find((p) => p.hostname === "127.0.0.1");
       expect(localPattern?.port).toBe("8000");
     });
   });

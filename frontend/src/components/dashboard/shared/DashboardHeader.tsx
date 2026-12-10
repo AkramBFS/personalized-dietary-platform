@@ -101,19 +101,6 @@ export function DashboardHeader({ role }: { role: RoleType }) {
   useEffect(() => {
     let isMounted = true;
 
-    const session = getSessionUser();
-    if (session) {
-      let displayName = session.username || "User";
-      if (role === "client") displayName = formatClientName(session.username);
-      else if (role === "nutritionist")
-        displayName = formatNutritionistName(session.username);
-      setUser((prev) => ({
-        ...prev,
-        username: displayName,
-        email: session.email || prev.email,
-      }));
-    }
-
     const loadIdentity = async () => {
       try {
         const identity = await getProfileIdentity(role);

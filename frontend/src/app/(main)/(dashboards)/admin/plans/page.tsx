@@ -354,7 +354,7 @@ export default function AdminPlansPage() {
     try {
       let data: PlanDetailRecord | null = null;
       try {
-        data = (await getPlanDetail(plan.id)) as PlanDetailRecord;
+        data = (await getPlanDetail(plan.id)) as unknown as PlanDetailRecord;
       } catch {
         // Fall back to public marketplace detail when admin endpoint doesn't return live plans
       }
