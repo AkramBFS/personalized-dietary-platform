@@ -1,12 +1,24 @@
 "use client";
-import React, { useState, useRef, useEffect } from "react";
+
+import React from "react";
 import type { LookupItem } from "@/lib/lookups";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 interface Props {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   formData: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   setFormData: React.Dispatch<React.SetStateAction<any>>;
   countries?: LookupItem[];
   languages?: LookupItem[];
+  errors?: Record<string, string>;
+  showErrors?: boolean;
 }
 
 const LANGUAGES_FALLBACK = ["English"];
@@ -17,6 +29,8 @@ export default function StepCountrySelect({
   setFormData,
   countries,
   languages,
+  errors = {},
+  showErrors = false,
 }: Props) {
   const countriesList =
     Array.isArray(countries) && countries.length > 0
@@ -26,146 +40,95 @@ export default function StepCountrySelect({
   const languagesList =
     Array.isArray(languages) && languages.length > 0
       ? languages.map((l) => l.name ?? "").filter(Boolean)
-      : ["English"]; // Fallback
-  const [openDropdown, setOpenDropdown] = useState<string | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+      : LANGUAGES_FALLBACK;
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
-      ) {
-        setOpenDropdown(null);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  const handleSelect = (field: string, value: string) => {
-    setFormData((prev: any) => ({ ...prev, [field]: value }));
-    setOpenDropdown(null);
-  };
-
-  const selectClasses = `
-    w-full flex items-center justify-between
-    bg-card/40 backdrop-blur-md 
-    border border-border
-    text-foreground font-medium
-    py-4 px-6 rounded-2xl 
-    shadow-[0_8px_32px_rgba(0,0,0,0.05)]
-    hover:bg-accent transition-all duration-300
-    cursor-pointer group
-  `;
-
-  const dropdownMenuClasses = `
-    absolute z-20 w-full mt-2 
-    bg-card/90 backdrop-blur-xl border border-border
-    shadow-2xl rounded-2xl overflow-hidden py-2
-    animate-in fade-in slide-in-from-top-2 duration-200
-  `;
   return (
-    <div
-      className="flex flex-col items-center w-full space-y-10"
-      ref={containerRef}
-    >
-      <div className="text-center space-y-3">
-        <h2 className="text-3xl font-extrabold text-foreground tracking-tight">
+    <div className="flex w-full flex-col items-center space-y-8">
+      <div className="space-y-2 text-center">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
           Regional Settings
-        </h2>
-        <p className="text-muted-foreground font-medium max-w-xs mx-auto leading-relaxed">
-          Please provide your location and language preference.
+        </h1>
+        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
+          Choose your location and preferred language so we can match you with
+          relevant plans and nutritionists.
         </p>
       </div>
 
-      <div className="w-full max-w-md space-y-8">
-        {/* Country Selection */}
-        <div className="space-y-3 relative">
-          <label className="text-sm font-bold text-foreground ml-1">
+      <div className="w-full max-w-md space-y-6">
+        <div className="space-y-2">
+          <label
+            htmlFor="reg-country"
+            className="block text-sm font-semibold text-foreground"
+          >
             Current Location
           </label>
-          <button
-            type="button"
-            onClick={() =>
-              setOpenDropdown(openDropdown === "country" ? null : "country")
+          <Select
+            value={formData.country || ""}
+            onValueChange={(value) =>
+              setFormData((prev: Record<string, unknown>) => ({
+                ...prev,
+                country: value,
+              }))
             }
-            className={selectClasses}
           >
-            <span className={!formData.country ? "text-muted-foreground" : ""}>
-              {formData.country || "Select country"}
-            </span>
-            <svg
-              className={`h-5 w-5 text-muted-foreground transition-transform duration-300 ${openDropdown === "country" ? "rotate-180" : ""}`}
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
+            <SelectTrigger
+              id="reg-country"
+              aria-invalid={Boolean(showErrors && errors.country)}
+              className="h-12 w-full rounded-xl bg-background"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M19 9l-7 7-7-7"
-              />
-            </svg>
-          </button>
-          {openDropdown === "country" && (
-            <ul className={dropdownMenuClasses}>
+              <SelectValue placeholder="Select country" />
+            </SelectTrigger>
+            <SelectContent className="max-h-64">
               {countriesList.map((country) => (
-                <li
-                  key={country}
-                  onClick={() => handleSelect("country", country)}
-                  className="px-6 py-3 hover:bg-brand hover:text-primary-foreground cursor-pointer transition-colors text-foreground text-sm font-medium"
-                >
+                <SelectItem key={country} value={country}>
                   {country}
-                </li>
+                </SelectItem>
               ))}
-            </ul>
-          )}
+            </SelectContent>
+          </Select>
+          {showErrors && errors.country ? (
+            <p role="alert" className="text-sm text-destructive">
+              {errors.country}
+            </p>
+          ) : null}
         </div>
 
-        {/* Language Selection */}
-        <div className="space-y-3 relative">
-          <label className="text-sm font-bold text-foreground ml-1">
+        <div className="space-y-2">
+          <label
+            htmlFor="reg-language"
+            className="block text-sm font-semibold text-foreground"
+          >
             Preferred Language
           </label>
-          <button
-            type="button"
-            onClick={() =>
-              setOpenDropdown(openDropdown === "language" ? null : "language")
+          <Select
+            value={formData.language || ""}
+            onValueChange={(value) =>
+              setFormData((prev: Record<string, unknown>) => ({
+                ...prev,
+                language: value,
+              }))
             }
-            className={selectClasses}
           >
-            <span className={!formData.language ? "text-muted-foreground" : ""}>
-              {formData.language || "Select preferred language"}
-            </span>
-            <svg
-              className={`h-5 w-5 text-muted-foreground transition-transform duration-300 ${openDropdown === "language" ? "rotate-180" : ""}`}
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
+            <SelectTrigger
+              id="reg-language"
+              aria-invalid={Boolean(showErrors && errors.language)}
+              className="h-12 w-full rounded-xl bg-background"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M19 9l-7 7-7-7"
-              />
-            </svg>
-          </button>
-          {openDropdown === "language" && (
-            <ul className={dropdownMenuClasses}>
+              <SelectValue placeholder="Select preferred language" />
+            </SelectTrigger>
+            <SelectContent className="max-h-64">
               {languagesList.map((language) => (
-                <li
-                  key={language}
-                  onClick={() => handleSelect("language", language)}
-                  className="px-6 py-3 hover:bg-brand hover:text-primary-foreground cursor-pointer transition-colors text-foreground text-sm font-medium"
-                >
+                <SelectItem key={language} value={language}>
                   {language}
-                </li>
+                </SelectItem>
               ))}
-            </ul>
-          )}
+            </SelectContent>
+          </Select>
+          {showErrors && errors.language ? (
+            <p role="alert" className="text-sm text-destructive">
+              {errors.language}
+            </p>
+          ) : null}
         </div>
       </div>
     </div>

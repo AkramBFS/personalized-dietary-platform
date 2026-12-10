@@ -1,11 +1,16 @@
 "use client";
 
 import React, { useRef } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { Check } from "lucide-react";
+import { Input } from "@/components/ui/Input";
 
 interface Props {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   formData: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   setFormData: React.Dispatch<React.SetStateAction<any>>;
+  errors?: Record<string, string>;
+  showErrors?: boolean;
 }
 
 const CONDITIONS = [
@@ -18,23 +23,19 @@ const CONDITIONS = [
   "Other",
 ];
 
-export default function StepMedicalHistory({ formData, setFormData }: Props) {
+export default function StepMedicalHistory({
+  formData,
+  setFormData,
+  errors = {},
+  showErrors = false,
+}: Props) {
   const selected: string[] = formData.medicalConditions || [];
   const isOtherSelected = selected.includes("Other");
-  const otherInputRef = useRef<HTMLDivElement | null>(null);
-
-  const scrollToOther = () => {
-    if (otherInputRef.current) {
-      otherInputRef.current.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    }
-  };
+  const otherInputRef = useRef<HTMLInputElement | null>(null);
 
   const toggleCondition = (condition: string) => {
     if (condition === "None") {
-      setFormData((prev: any) => ({
+      setFormData((prev: Record<string, unknown>) => ({
         ...prev,
         medicalConditions: ["None"],
         medicalConditionsCustom: "",
@@ -45,135 +46,108 @@ export default function StepMedicalHistory({ formData, setFormData }: Props) {
     const filtered = selected.filter((c) => c !== "None");
 
     if (filtered.includes(condition)) {
-      setFormData((prev: any) => ({
+      setFormData((prev: Record<string, unknown>) => ({
         ...prev,
         medicalConditions: filtered.filter((c) => c !== condition),
         medicalConditionsCustom:
           condition === "Other" ? "" : prev.medicalConditionsCustom,
       }));
     } else {
-      setFormData((prev: any) => ({
+      setFormData((prev: Record<string, unknown>) => ({
         ...prev,
         medicalConditions: [...filtered, condition],
       }));
+      if (condition === "Other") {
+        requestAnimationFrame(() => otherInputRef.current?.focus());
+      }
     }
   };
 
   return (
-    <div className="flex flex-col items-center w-full space-y-10">
-      {/* Header Section */}
-      <div className="text-center space-y-3">
-        <h2 className="text-3xl font-extrabold text-foreground tracking-tight">
+    <div className="flex w-full flex-col items-center space-y-8">
+      <div className="space-y-2 text-center">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
           Medical History
-        </h2>
-        <p className="text-muted-foreground font-medium max-w-xs mx-auto leading-relaxed">
-          Select all that apply. This helps us tailor your plan safely.
+        </h1>
+        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
+          Select all conditions that apply (or &ldquo;None&rdquo;). This helps
+          your nutritionist tailor plans safely.
         </p>
       </div>
 
       <div className="w-full max-w-md space-y-4">
-        <div className="grid grid-cols-1 gap-4">
+        <div
+          className="grid grid-cols-1 gap-2.5"
+          role="group"
+          aria-label="Medical conditions"
+        >
           {CONDITIONS.map((condition) => {
             const isChecked = selected.includes(condition);
-            const isNone = condition === "None";
-
             return (
               <button
                 key={condition}
                 type="button"
+                aria-pressed={isChecked}
                 onClick={() => toggleCondition(condition)}
-                className={`
-                  w-full flex items-center justify-between
-                  py-5 px-6 rounded-2xl border-2 transition-all duration-300
-                  active:scale-[0.97] cursor-pointer
-                  ${
-                    isChecked
-                      ? isNone
-                        ? "bg-brand border-brand/50 shadow-brand/20"
-                        : "bg-brand border-brand/50 shadow-brand/20"
-                      : "bg-card/40 backdrop-blur-md border-border hover:bg-accent shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
-                  }
-                `}
+                className={`flex w-full items-center justify-between rounded-xl border px-5 py-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  isChecked
+                    ? "border-brand bg-brand text-brand-foreground"
+                    : "border-border bg-background text-foreground hover:bg-accent"
+                }`}
               >
+                <span className="text-base font-semibold">{condition}</span>
                 <span
-                  className={`text-lg font-bold transition-colors ${
-                    isChecked ? "text-primary-foreground" : "text-foreground"
-                  }`}
-                >
-                  {condition}
-                </span>
-
-                {/* Selection Indicator */}
-                <div
-                  className={`
-                  h-6 w-6 rounded-full border-2 flex items-center justify-center transition-all
-                  ${
+                  className={`flex h-5 w-5 items-center justify-center rounded-full border ${
                     isChecked
-                      ? "bg-primary-foreground border-primary-foreground scale-110"
+                      ? "border-brand-foreground bg-brand-foreground text-brand"
                       : "border-border bg-transparent"
-                  }
-                `}
+                  }`}
+                  aria-hidden="true"
                 >
-                  {isChecked && (
-                    <svg
-                      className={`h-4 w-4 ${isNone ? "text-brand" : "text-brand"}`}
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={4}
-                        d="M5 13l4 4L19 7"
-                      />
-                    </svg>
-                  )}
-                </div>
+                  {isChecked ? <Check className="h-3.5 w-3.5" /> : null}
+                </span>
               </button>
             );
           })}
         </div>
 
-        {/* Custom Input for "Other" - Matches Palette */}
-        <AnimatePresence>
-          {isOtherSelected && (
-            <motion.div
-              ref={otherInputRef}
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              onAnimationComplete={scrollToOther}
-              className="pt-2"
+        {showErrors && errors.medicalConditions ? (
+          <p role="alert" className="text-sm text-destructive">
+            {errors.medicalConditions}
+          </p>
+        ) : null}
+
+        {isOtherSelected ? (
+          <div className="space-y-2 pt-2">
+            <label
+              htmlFor="reg-medical-custom"
+              className="block text-sm font-semibold text-foreground"
             >
-              <div className="space-y-3">
-                <label className="text-sm font-bold text-foreground ml-1">
-                  Please specify conditions
-                </label>
-                <input
-                  autoFocus
-                  value={formData.medicalConditionsCustom || ""}
-                  onChange={(e) =>
-                    setFormData((prev: any) => ({
-                      ...prev,
-                      medicalConditionsCustom: e.target.value,
-                    }))
-                  }
-                  placeholder="e.g. Asthma, anemia..."
-                  className="
-                    w-full py-4 px-6
-                    bg-muted/40 backdrop-blur-md 
-                    border-2 border-border
-                    rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.05)]
-                    text-foreground font-semibold outline-none
-                    placeholder:text-muted-foreground
-                    focus:border-brand transition-all
-                  "
-                />
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              Please specify other conditions
+            </label>
+            <Input
+              ref={otherInputRef}
+              id="reg-medical-custom"
+              value={formData.medicalConditionsCustom || ""}
+              onChange={(e) =>
+                setFormData((prev: Record<string, unknown>) => ({
+                  ...prev,
+                  medicalConditionsCustom: e.target.value,
+                }))
+              }
+              placeholder="e.g., Asthma, celiac disease, iron deficiency..."
+              aria-invalid={Boolean(
+                showErrors && errors.medicalConditionsCustom,
+              )}
+              className="h-12 rounded-xl"
+            />
+            {showErrors && errors.medicalConditionsCustom ? (
+              <p role="alert" className="text-sm text-destructive">
+                {errors.medicalConditionsCustom}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );

@@ -2,15 +2,19 @@
 
 import Link from "next/link";
 import { useState, useEffect, useMemo, useRef, useTransition } from "react";
-import { motion, AnimatePresence, Variants } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import dynamic from "next/dynamic";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, ArrowRight, Home, Loader2, RotateCcw } from "lucide-react";
+import { toast } from "sonner";
 import { stepSchemas } from "@/lib/constants";
 import ProgressBar from "../ui/ProgressBar";
 import api, { getUserFacingErrorMessage } from "@/lib/api";
-import { buildLoginRedirectUrl } from "@/lib/auth";
-import { useRouter } from "next/navigation";
-import { Home } from "lucide-react";
+import { buildLoginRedirectUrl, sanitizeNextPath } from "@/lib/auth";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
+import { Button } from "@/components/ui/Button";
+import { Logo } from "@/components/layout/logo";
+import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import {
   bootstrapLookups,
   getCountries,
@@ -20,9 +24,8 @@ import {
   getDiets,
   LookupItem,
 } from "@/lib/lookups";
-import { toast } from "sonner";
 
-type RegistrationFormData = {
+export type RegistrationFormData = {
   country: string;
   language: string;
   goal: string;
@@ -43,6 +46,42 @@ type RegistrationFormData = {
   agreedToTerms: boolean;
 };
 
+const DRAFT_STORAGE_KEY = "svmb_client_registration_draft_v1";
+
+const STEP_TITLES = [
+  "Location & Language",
+  "Primary Goal",
+  "Activity Level",
+  "Dietary Preferences",
+  "Gender, Age & Weight",
+  "Height",
+  "Health Metrics",
+  "Medical History",
+  "Account Details",
+  "Review & Confirm",
+] as const;
+
+const INITIAL_FORM_DATA: RegistrationFormData = {
+  country: "",
+  language: "",
+  goal: "",
+  goalCustom: "",
+  activityLevel: "",
+  diet: "",
+  age: 25,
+  weight: 70,
+  height: 170,
+  gender: "",
+  medicalConditions: [],
+  medicalConditionsCustom: "",
+  firstName: "",
+  lastName: "",
+  email: "",
+  password: "",
+  profilePhoto: null,
+  agreedToTerms: false,
+};
+
 const StepCountry = dynamic(() => import("../forms/StepCountrySelect"));
 const StepGoal = dynamic(() => import("../forms/StepGoal"));
 const StepActivity = dynamic(() => import("../forms/StepActivity"));
@@ -56,7 +95,9 @@ const StepReview = dynamic(() => import("../forms/StepReview"));
 
 export default function RegistrationFlow() {
   const [currentStep, setCurrentStep] = useState(1);
-  const [isAnimating, setIsAnimating] = useState(false);
+  const [attemptedStep, setAttemptedStep] = useState<number | null>(null);
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const [countries, setCountries] = useState<LookupItem[]>([]);
@@ -66,62 +107,97 @@ export default function RegistrationFlow() {
   const [diets, setDiets] = useState<LookupItem[]>([]);
   const [loadingLookup, setLoadingLookup] = useState(true);
 
+  const [formData, setFormData] =
+    useState<RegistrationFormData>(INITIAL_FORM_DATA);
+
   const router = useRouter();
-
-  const [formData, setFormData] = useState<RegistrationFormData>({
-    country: "",
-    language: "",
-    goal: "",
-    goalCustom: "",
-    activityLevel: "",
-    diet: "",
-    age: 25,
-    weight: 70,
-    height: 170,
-    gender: "",
-    medicalConditions: [] as string[],
-    medicalConditionsCustom: "",
-    firstName: "",
-    lastName: "",
-    email: "",
-    password: "",
-    profilePhoto: null,
-    agreedToTerms: false,
-  });
-
+  const searchParams = useSearchParams();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const cardVariants: Variants = {
-    initial: (step: number) => {
-      // Step 10: Simple fade in
-      if (step === 10) return { opacity: 0, y: 10 };
+  const rawNext =
+    searchParams?.get("next") ??
+    (typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("next")
+      : null);
+  const safeNext = sanitizeNextPath(rawNext, "");
+  const loginHref =
+    safeNext && safeNext !== "/" ? buildLoginRedirectUrl(safeNext) : "/login";
 
-      // Group 1 (Steps 3, 6, 9): Fade in while going from small to big
-      if ([3, 6, 9].includes(step)) return { scale: 0.95, opacity: 0, x: 0 };
+  // Restore draft from sessionStorage (excluding password & file)
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        step?: number;
+        data?: Partial<RegistrationFormData>;
+      };
+      if (parsed.data && typeof parsed.data === "object") {
+        setFormData((prev) => ({
+          ...prev,
+          ...parsed.data,
+          password: "",
+          profilePhoto: null,
+          agreedToTerms: false,
+        }));
+        if (
+          typeof parsed.step === "number" &&
+          parsed.step >= 1 &&
+          parsed.step <= 10
+        ) {
+          setCurrentStep(parsed.step);
+        }
+        setRestoredDraft(true);
+      }
+    } catch {
+      // Ignore corrupt sessionStorage
+    }
+  }, []);
 
-      // Group 2 (Steps 2, 5, 8): Fade in while sliding in from the left
-      if ([2, 5, 8].includes(step)) return { x: -40, opacity: 0 };
+  // Persist safe draft fields on changes
+  const hasUserProgress = useMemo(() => {
+    return (
+      currentStep > 1 ||
+      Boolean(
+        formData.country ||
+          formData.language ||
+          formData.goal ||
+          formData.firstName ||
+          formData.email,
+      )
+    );
+  }, [currentStep, formData]);
 
-      // Default (Steps 1, 4, 7): Fade in while sliding in from the right
-      return { x: 40, opacity: 0 };
-    },
-    animate: {
-      x: 0,
-      y: 0,
-      scale: 1,
-      opacity: 1,
-      transition: {
-        duration: 0.5,
-        ease: [0.25, 0.1, 0.25, 1], // Elegant ease-out curve
-      },
-    },
-    exit: (step: number) => {
-      if (step === 10) return { opacity: 0 };
-      if ([3, 6, 9].includes(step)) return { scale: 1.05, opacity: 0 };
-      if ([2, 5, 8].includes(step)) return { x: 40, opacity: 0 };
-      return { x: -40, opacity: 0 };
-    },
-  };
+  useEffect(() => {
+    if (!hasUserProgress || submitted) return;
+    try {
+      const safeData = {
+        country: formData.country,
+        language: formData.language,
+        goal: formData.goal,
+        goalCustom: formData.goalCustom,
+        activityLevel: formData.activityLevel,
+        diet: formData.diet,
+        age: formData.age,
+        weight: formData.weight,
+        height: formData.height,
+        gender: formData.gender,
+        medicalConditions: formData.medicalConditions,
+        medicalConditionsCustom: formData.medicalConditionsCustom,
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        email: formData.email,
+      };
+      sessionStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({ step: currentStep, data: safeData }),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [currentStep, formData, hasUserProgress, submitted]);
+
+  useUnsavedChangesGuard(hasUserProgress && !submitted);
 
   useEffect(() => {
     const loadLookups = async () => {
@@ -138,7 +214,7 @@ export default function RegistrationFlow() {
         setLoadingLookup(false);
       }
     };
-    loadLookups();
+    void loadLookups();
   }, []);
 
   useEffect(() => {
@@ -156,7 +232,6 @@ export default function RegistrationFlow() {
 
   const currentStepErrors = useMemo(() => {
     if (!stepValidation || stepValidation.success) return {};
-
     const fieldErrors = stepValidation.error.flatten().fieldErrors;
     return Object.fromEntries(
       Object.entries(fieldErrors)
@@ -170,36 +245,60 @@ export default function RegistrationFlow() {
     if (!weight || !height || !age || !gender) return null;
 
     const bmi = weight / (height / 100) ** 2;
-
-    // Mifflin-St Jeor Formula
     const bmr =
       10 * weight + 6.25 * height - 5 * age + (gender === "male" ? 5 : -161);
 
     return { bmi: bmi.toFixed(1), bmr: Math.round(bmr) };
   }, [formData]);
 
-  //lock check + lock set for next and back
+  const showErrors = attemptedStep === currentStep;
+
   const nextStep = () => {
-    if (currentStep < 10 && isStepValid && !isAnimating) {
-      setIsAnimating(true);
+    if (!isStepValid) {
+      setAttemptedStep(currentStep);
+      return;
+    }
+    setAttemptedStep(null);
+    if (currentStep < 10) {
       setCurrentStep((s) => s + 1);
     }
   };
 
   const prevStep = () => {
-    if (currentStep > 1 && !isAnimating) {
-      setIsAnimating(true);
+    setAttemptedStep(null);
+    if (currentStep > 1) {
       setCurrentStep((s) => s - 1);
     }
   };
 
+  const jumpToStep = (step: number) => {
+    if (step >= 1 && step <= 10) {
+      setAttemptedStep(null);
+      setCurrentStep(step);
+    }
+  };
+
+  const resetDraft = () => {
+    try {
+      sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setFormData(INITIAL_FORM_DATA);
+    setCurrentStep(1);
+    setAttemptedStep(null);
+    setRestoredDraft(false);
+  };
+
   const handleSubmit = () => {
-    if (isAnimating || isPending || loadingLookup) return;
-    setIsAnimating(true);
+    if (isPending || loadingLookup) return;
+    if (!isStepValid) {
+      setAttemptedStep(currentStep);
+      return;
+    }
 
     startTransition(async () => {
       try {
-        // 1. Map readable names to their respective IDs from lookup cache
         const countryId = countries.find(
           (c) =>
             c.name?.toLowerCase().trim() ===
@@ -216,14 +315,13 @@ export default function RegistrationFlow() {
             l.name?.toLowerCase().trim() ===
             formData.language.toLowerCase().trim(),
         )?.id;
-        // Validate that we found all required Foreign Keys
+
         if (!countryId || !goalId || !languageId) {
           throw new Error(
-            "Mapping failed: Please ensure Country, Goal, and Language are selected correctly.",
+            "Please verify your Country, Goal, and Language selections and try again.",
           );
         }
 
-        // 2. Process Health History
         const healthHistory = formData.medicalConditions
           .filter((cond) => cond !== "None")
           .concat(
@@ -233,34 +331,28 @@ export default function RegistrationFlow() {
           )
           .join(", ");
 
-        // 3. Construct the Payload - strictly including only API-expected fields
         const payload = new FormData();
-
-        // Basic Info[cite: 2]
         payload.append(
           "username",
-          `${formData.firstName} ${formData.lastName}`,
-        ); // Concatenated first and last name as username
-        payload.append("email", formData.email);
+          `${formData.firstName.trim()} ${formData.lastName.trim()}`,
+        );
+        payload.append("email", formData.email.trim());
         payload.append("password", formData.password);
 
-        // Metrics (No BMI included here)[cite: 2]
         payload.append("age", formData.age.toString());
         payload.append("weight", formData.weight.toString());
         payload.append("height", formData.height.toString());
         payload.append("gender", formData.gender);
 
-        // Foreign Keys[cite: 1, 2]
         payload.append("country_id", countryId.toString());
         payload.append("goal_id", goalId.toString());
         payload.append("language_id", languageId.toString());
 
-        // Lifestyle & History[cite: 2]
         payload.append(
           "activity_level",
           formData.activityLevel.toLowerCase().trim(),
         );
-        payload.append("Diet", formData.diet); // Casing matches API doc snippet[cite: 2]
+        payload.append("Diet", formData.diet);
 
         if (healthHistory) {
           payload.append("health_history", healthHistory);
@@ -270,19 +362,21 @@ export default function RegistrationFlow() {
           payload.append("profile_photo", formData.profilePhoto);
         }
 
-        // 4. API Request[cite: 1]
         await api.post("/auth/register/client/", payload, {
           headers: {
             "Content-Type": "multipart/form-data",
           },
         });
 
+        setSubmitted(true);
+        try {
+          sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+
         toast.success("Registration complete. Please sign in.");
-        const rawNext =
-          typeof window !== "undefined"
-            ? new URLSearchParams(window.location.search).get("next")
-            : null;
-        router.push(buildLoginRedirectUrl(rawNext || ""));
+        router.push(loginHref);
       } catch (err: unknown) {
         console.error("Registration failed", err);
         toast.error(
@@ -291,140 +385,184 @@ export default function RegistrationFlow() {
             "Unable to complete registration. Please check your details and try again.",
           ),
         );
-      } finally {
-        setIsAnimating(false);
       }
     });
   };
 
   const renderStep = () => {
-    const props = { formData, setFormData };
+    const commonProps = {
+      formData,
+      setFormData,
+      errors: currentStepErrors,
+      showErrors,
+    };
+
     switch (currentStep) {
       case 1:
         return (
-          <StepCountry {...props} countries={countries} languages={languages} />
+          <StepCountry
+            {...commonProps}
+            countries={countries}
+            languages={languages}
+          />
         );
       case 2:
-        return <StepGoal {...props} goals={goals} />;
+        return <StepGoal {...commonProps} goals={goals} />;
       case 3:
-        return <StepActivity {...props} activityLevels={activityLevels} />;
+        return (
+          <StepActivity {...commonProps} activityLevels={activityLevels} />
+        );
       case 4:
-        return <StepDiet {...props} diets={diets} />;
+        return <StepDiet {...commonProps} diets={diets} />;
       case 5:
-        return <StepAgeWeight {...props} />;
+        return <StepAgeWeight {...commonProps} />;
       case 6:
-        return <StepHeight {...props} />;
+        return <StepHeight {...commonProps} />;
       case 7:
-        return <StepBMI {...props} metrics={healthMetrics} />;
+        return (
+          <StepBMI
+            formData={formData}
+            setFormData={setFormData}
+            metrics={healthMetrics}
+          />
+        );
       case 8:
-        return <StepMedical {...props} />;
+        return <StepMedical {...commonProps} />;
       case 9:
-        return <StepSignUp {...props} errors={currentStepErrors} />;
+        return <StepSignUp {...commonProps} />;
       case 10:
-        return <StepReview {...props} />;
+        return (
+          <StepReview {...commonProps} onJumpToStep={jumpToStep} />
+        );
       default:
         return null;
     }
   };
+
   return (
-    <main className="relative h-screen w-full flex items-center justify-center p-4 overflow-hidden bg-background">
-      <div className="absolute top-6 right-6 z-50 flex items-center gap-4">
+    <main className="flex min-h-dvh w-full flex-col items-center justify-between bg-background px-4 py-6 text-foreground sm:py-10">
+      {/* Top Bar */}
+      <div className="flex w-full max-w-2xl items-center justify-between gap-4 pb-4">
         <Link
           href="/"
-          className="p-2 rounded-full bg-card/50 backdrop-blur-md border border-border hover:bg-accent transition-colors"
-          title="Back to Home"
+          aria-label="SVMB Home"
+          className="inline-flex items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Home className="w-5 h-5 text-foreground" />
+          <Logo />
         </Link>
-        <div className="p-1 rounded-full bg-card/50 backdrop-blur-md border border-border">
+        <div className="flex items-center gap-2">
+          <Link
+            href="/"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label="Back to Home"
+            title="Back to Home"
+          >
+            <Home className="h-4 w-4 text-foreground" aria-hidden="true" />
+          </Link>
           <ThemeToggle />
         </div>
       </div>
 
-      <AnimatePresence mode="popLayout" custom={currentStep}>
-        <motion.div
-          key={currentStep}
-          custom={currentStep}
-          variants={cardVariants}
-          initial="initial"
-          animate="animate"
-          exit="exit"
-          // ensure the lock is active for the full duration of the spring
-          onAnimationStart={() => setIsAnimating(true)}
-          onAnimationComplete={() => setIsAnimating(false)}
-          className={`relative z-10 w-full max-w-xl h-[calc(100vh-2rem)] max-h-[850px] 
-            absolute inset-0 flex flex-col overflow-hidden transition-colors duration-500
-            ${isAnimating ? "pointer-events-none" : ""}`}
-        >
-          <div className="p-6 pb-0">
-            <ProgressBar step={currentStep} total={10} />
+      {/* Main Wizard Card */}
+      <div className="flex w-full max-w-xl flex-1 flex-col justify-center py-2">
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+          <div className="border-b border-border px-6 pt-5 pb-4">
+            <ProgressBar
+              step={currentStep}
+              total={10}
+              stepTitle={STEP_TITLES[currentStep - 1]}
+            />
+            {restoredDraft ? (
+              <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
+                <span>Draft progress restored.</span>
+                <button
+                  type="button"
+                  onClick={resetDraft}
+                  className="inline-flex items-center gap-1 font-semibold text-foreground hover:text-brand"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  Start over
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div
             ref={scrollContainerRef}
             data-lenis-prevent
-            className="relative mt-4 flex-1 overflow-y-auto overflow-x-hidden px-6 py-2 custom-scrollbar"
+            className="max-h-[62dvh] overflow-y-auto px-6 py-7 sm:px-8"
           >
-            {renderStep()}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={currentStep}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: "easeOut" }}
+              >
+                {renderStep()}
+              </motion.div>
+            </AnimatePresence>
           </div>
 
-          <div className="p-6 pt-4 mt-auto">
-            <div className="flex justify-between items-center">
-              <button
+          <div className="border-t border-border bg-muted/20 px-6 py-5 sm:px-8">
+            <div className="flex items-center justify-between gap-4">
+              <Button
+                type="button"
+                variant="ghost"
                 onClick={prevStep}
-                disabled={currentStep === 1 || isAnimating}
-                className="px-6 py-2 text-muted-foreground hover:text-foreground disabled:opacity-30 transition-colors"
+                disabled={currentStep === 1 || isPending}
               >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 Back
-              </button>
+              </Button>
 
               {currentStep < 10 ? (
-                <button
-                  onClick={nextStep}
-                  disabled={!isStepValid || isAnimating}
-                  className="px-8 py-2 bg-button-primary text-button-primary-foreground font-semibold rounded-lg 
-    transition-all duration-300 
-    hover:brightness-105 hover:shadow-[0_0_20px_rgba(110,231,183,0.6)] 
-    hover:-translate-y-0.5
-    active:scale-95 
-    disabled:opacity-50 disabled:cursor-not-allowed"
-                >
+                <Button type="button" onClick={nextStep}>
                   Next
-                </button>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Button>
               ) : (
-                <button
+                <Button
+                  type="button"
                   onClick={handleSubmit}
-                  disabled={isPending || !isStepValid || isAnimating}
-                  className="px-8 py-2 bg-button-primary text-button-primary-foreground rounded-lg disabled:opacity-50 
-                    transition-all hover:brightness-105 shadow-md"
+                  disabled={isPending || loadingLookup}
                 >
-                  {isPending ? "Submitting..." : "Complete Setup"}
-                </button>
+                  {isPending ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      Creating Account...
+                    </>
+                  ) : (
+                    "Complete Setup"
+                  )}
+                </Button>
               )}
             </div>
-
-            <div className="mt-6 text-center text-sm text-muted-foreground">
-              Already onboard?{" "}
-              <Link
-                href="/login"
-                className="text-brand hover:text-brand/80 font-semibold underline underline-offset-4"
-              >
-                Sign in!
-              </Link>
-            </div>
-
-            <div className="mt-2 text-center text-sm text-muted-foreground">
-              Are you a certified nutritionist?{" "}
-              <Link
-                href="/register/nutritionist"
-                className="text-brand hover:text-brand/80 font-semibold underline underline-offset-4"
-              >
-                Get on board!
-              </Link>
-            </div>
           </div>
-        </motion.div>
-      </AnimatePresence>
+        </div>
+
+        <div className="mt-5 space-y-1.5 text-center text-sm text-muted-foreground">
+          <p>
+            Already have an SVMB account?{" "}
+            <Link
+              href={loginHref}
+              className="font-semibold text-brand underline underline-offset-4 hover:text-brand/80"
+            >
+              Sign in
+            </Link>
+          </p>
+          <p>
+            Are you a certified nutritionist?{" "}
+            <Link
+              href="/register/nutritionist"
+              className="font-semibold text-brand underline underline-offset-4 hover:text-brand/80"
+            >
+              Apply as a practitioner
+            </Link>
+          </p>
+        </div>
+      </div>
     </main>
   );
 }

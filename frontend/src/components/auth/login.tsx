@@ -1,39 +1,72 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
+import Link from "next/link";
 import { useTheme } from "next-themes";
-import { motion, AnimatePresence, Variants } from "framer-motion";
+import { Eye, EyeOff, Home, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { Logo } from "../layout/logo";
 import { loginSchema } from "@/lib/constants";
 import {
+  hasAccessToken,
   sanitizeNextPath,
   setSessionUser,
 } from "@/lib/auth";
+import { getProfileIdentity } from "@/lib/profile";
 import { getUserFacingErrorMessage } from "@/lib/errorMessages";
-import { Eye, EyeOff, Home } from "lucide-react";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
-import Link from "next/link";
-import { toast } from "sonner";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { BRAND_NAME } from "@/lib/brand";
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        container: HTMLElement,
+        options: {
+          sitekey: string;
+          theme?: "light" | "dark" | "auto";
+          callback: (token: string) => void;
+          "expired-callback"?: () => void;
+          "error-callback"?: () => void;
+        },
+      ) => string;
+      reset: (widgetId?: string) => void;
+      remove: (widgetId: string) => void;
+    };
+  }
+}
+
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
+
+function getRoleDashboard(role: string): string | null {
+  if (role === "client") return "/client";
+  if (role === "nutritionist") return "/nutritionist";
+  if (role === "high_admin") return "/admin";
+  return null;
+}
 
 export default function LoginPage() {
-  const { theme } = useTheme();
+  const { theme, resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-
+  const [touched, setTouched] = useState<{ email?: boolean; password?: boolean }>(
+    {},
+  );
   const [errors, setErrors] = useState<{
     email?: string;
     password?: string;
+    form?: string;
   }>({});
-
   const [isLoading, setIsLoading] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const [turnstileToken, setTurnstileToken] = useState<string>("");
+  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
 
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -49,20 +82,115 @@ export default function LoginPage() {
       ? `/register?next=${encodeURIComponent(safeNextForRegister)}`
       : "/register";
 
-  const animationSpeed = 0.8;
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
-  const isFormValid = loginSchema.safeParse({
-    email,
-    password,
-  }).success;
+  // Redirect users who already have an active session
+  useEffect(() => {
+    if (!hasAccessToken()) return;
+    let active = true;
+    void (async () => {
+      const identity = await getProfileIdentity();
+      if (!active || !identity) return;
+      const roleDashboard = getRoleDashboard(identity.role);
+      if (roleDashboard) {
+        router.replace(sanitizeNextPath(rawNextParam, roleDashboard));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [rawNextParam, router]);
+
+  // Conditionally mount Cloudflare Turnstile when configured
+  useEffect(() => {
+    if (!TURNSTILE_SITE_KEY || !mounted) return;
+    const container = turnstileContainerRef.current;
+    if (!container) return;
+
+    let cancelled = false;
+    const renderWidget = () => {
+      if (cancelled || !window.turnstile || !turnstileContainerRef.current) {
+        return;
+      }
+      if (turnstileWidgetIdRef.current) {
+        window.turnstile.remove(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+      const widgetTheme = resolvedTheme === "light" ? "light" : "dark";
+      turnstileWidgetIdRef.current = window.turnstile.render(
+        turnstileContainerRef.current,
+        {
+          sitekey: TURNSTILE_SITE_KEY,
+          theme: widgetTheme,
+          callback: (token) => setTurnstileToken(token),
+          "expired-callback": () => setTurnstileToken(""),
+          "error-callback": () => setTurnstileToken(""),
+        },
+      );
+    };
+
+    if (window.turnstile) {
+      renderWidget();
+    } else {
+      const scriptId = "cf-turnstile-script";
+      let script = document.getElementById(scriptId) as HTMLScriptElement | null;
+      if (!script) {
+        script = document.createElement("script");
+        script.id = scriptId;
+        script.src =
+          "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+        script.async = true;
+        script.defer = true;
+        document.head.appendChild(script);
+      }
+      script.addEventListener("load", renderWidget);
+      return () => {
+        cancelled = true;
+        script?.removeEventListener("load", renderWidget);
+        if (turnstileWidgetIdRef.current && window.turnstile) {
+          window.turnstile.remove(turnstileWidgetIdRef.current);
+          turnstileWidgetIdRef.current = null;
+        }
+      };
+    }
+
+    return () => {
+      cancelled = true;
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        window.turnstile.remove(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, [mounted, resolvedTheme]);
+
+  const validateSingleField = (field: "email" | "password", nextVal: string) => {
+    const candidate = {
+      email: field === "email" ? nextVal : email,
+      password: field === "password" ? nextVal : password,
+    };
+    const parsed = loginSchema.safeParse(candidate);
+    if (parsed.success) {
+      setErrors((prev) => ({ ...prev, [field]: undefined }));
+    } else {
+      const fieldErrors = parsed.error.flatten().fieldErrors;
+      setErrors((prev) => ({ ...prev, [field]: fieldErrors[field]?.[0] }));
+    }
+  };
+
+  // Preserve Playwright invariant: button disabled while required fields are empty
+  const isSubmitDisabled =
+    !email.trim() ||
+    !password ||
+    isLoading ||
+    (Boolean(TURNSTILE_SITE_KEY) && !turnstileToken);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setTouched({ email: true, password: true });
 
-    const result = loginSchema.safeParse({
-      email,
-      password,
-    });
+    const result = loginSchema.safeParse({ email: email.trim(), password });
 
     if (!result.success) {
       const fieldErrors = result.error.flatten().fieldErrors;
@@ -77,22 +205,33 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
+      const requestBody: {
+        email: string;
+        password: string;
+        turnstile_token?: string;
+      } = {
+        email: result.data.email,
+        password: result.data.password,
+      };
+      if (turnstileToken) {
+        requestBody.turnstile_token = turnstileToken;
+      }
+
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-Requested-With": "XMLHttpRequest",
         },
-        body: JSON.stringify({
-          email: result.data.email,
-          password: result.data.password,
-        }),
+        body: JSON.stringify(requestBody),
       });
 
       const resData = await response.json();
       if (!response.ok || resData.status === "error") {
         const errorObj = new Error(resData.message || "Invalid credentials");
-        Object.assign(errorObj, { response: { status: response.status, data: resData } });
+        Object.assign(errorObj, {
+          response: { status: response.status, data: resData },
+        });
         throw errorObj;
       }
 
@@ -105,14 +244,7 @@ export default function LoginPage() {
         email: user.email,
       });
 
-      const roleDashboard =
-        user.role === "client"
-          ? "/client"
-          : user.role === "nutritionist"
-            ? "/nutritionist"
-            : user.role === "high_admin"
-              ? "/admin"
-              : null;
+      const roleDashboard = getRoleDashboard(user.role);
 
       if (!roleDashboard) {
         toast.error(
@@ -124,18 +256,25 @@ export default function LoginPage() {
       }
     } catch (error: unknown) {
       console.error("Login failed", error);
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        window.turnstile.reset(turnstileWidgetIdRef.current);
+        setTurnstileToken("");
+      }
+
       const response =
         error && typeof error === "object" && "response" in error
-          ? (error as {
-              response?: {
-                status?: number;
-                data?: {
-                  code?: string;
-                  error_code?: string;
-                  message?: string;
+          ? (
+              error as {
+                response?: {
+                  status?: number;
+                  data?: {
+                    code?: string;
+                    error_code?: string;
+                    message?: string;
+                  };
                 };
-              };
-            }).response
+              }
+            ).response
           : undefined;
       const errorCode =
         response?.data?.code ||
@@ -152,9 +291,10 @@ export default function LoginPage() {
         response?.status === 403 &&
         errorCode === "ACCOUNT_REJECTED"
       ) {
-        toast.error(
-          "Your account application was rejected. Please contact support for details.",
-        );
+        const msg =
+          "Your account application was rejected. Please contact support for details.";
+        setErrors({ form: msg });
+        toast.error(msg);
       } else if (response?.status === 401) {
         setErrors({ email: "Invalid credentials" });
       } else if (response?.status === 429) {
@@ -165,12 +305,12 @@ export default function LoginPage() {
         setErrors({ email: lockoutMsg });
         toast.error(lockoutMsg);
       } else {
-        toast.error(
-          getUserFacingErrorMessage(
-            error,
-            "Login failed. Please check your details and try again.",
-          ),
+        const msg = getUserFacingErrorMessage(
+          error,
+          "Login failed. Please check your details and try again.",
         );
+        setErrors({ form: msg });
+        toast.error(msg);
       }
     } finally {
       setIsLoading(false);
@@ -190,211 +330,204 @@ export default function LoginPage() {
     }
   }
 
-  const containerVariants: Variants = {
-    hidden: { opacity: 0, y: 20 },
-    visible: {
-      opacity: 1,
-      y: 0,
-      transition: {
-        duration: 0.6 * animationSpeed,
-        ease: "easeOut",
-        when: "beforeChildren",
-        staggerChildren: 0.1 * animationSpeed,
-      },
-    },
-  };
-
-  const itemVariants: Variants = {
-    hidden: { opacity: 0, y: 10 },
-    visible: {
-      opacity: 1,
-      y: 0,
-      transition: { duration: 0.5 * animationSpeed, ease: "easeOut" },
-    },
-  };
-
-  const buttonHoverVariants: Variants = {
-    rest: { scale: 1 },
-    hover: {
-      scale: 1.03,
-      transition: { duration: 0.2 * animationSpeed, ease: "easeInOut" },
-    },
-    tap: { scale: 0.98 },
-  };
-
   return (
-    <main className="relative min-h-screen overflow-hidden">
-      <AnimatePresence>
-        <motion.div
-          key={bgImage}
-          className="absolute inset-0 -z-10"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 1.2, ease: "easeOut" }}
-        >
-          <Image
-            src={bgImage}
-            alt="Login background"
-            fill
-            priority
-            className="object-cover"
-          />
-        </motion.div>
-      </AnimatePresence>
+    <main className="relative flex min-h-dvh w-full items-center justify-center overflow-x-hidden px-4 py-16">
+      <div className="absolute inset-0 -z-10">
+        <Image
+          src={bgImage}
+          alt=""
+          fill
+          priority
+          className="object-cover"
+        />
+        <div className="absolute inset-0 bg-background/40 backdrop-blur-[2px]" />
+      </div>
 
-      <div className="absolute top-6 right-6 z-50 flex items-center gap-4">
+      <div className="fixed top-4 right-4 z-50 flex items-center gap-3 sm:top-6 sm:right-6">
         <Link
           href="/"
-          className="rounded-full border border-border bg-card/50 p-2 backdrop-blur-md transition-colors hover:bg-accent"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card/85 backdrop-blur-md transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label="Back to Home"
           title="Back to Home"
         >
-          <Home className="w-5 h-5 text-foreground" />
+          <Home className="h-4 w-4 text-foreground" aria-hidden="true" />
         </Link>
-        <div className="rounded-full border border-border bg-card/50 p-1 backdrop-blur-md">
+        <div className="rounded-full border border-border bg-card/85 p-1 backdrop-blur-md">
           <ThemeToggle />
         </div>
       </div>
 
-      <div className="min-h-screen w-full flex items-center justify-center p-4">
-        <motion.div
-          className="relative w-full max-w-4xl h-[600px] bg-card rounded-3xl overflow-hidden shadow-lg flex border border-border"
-          variants={containerVariants}
-          initial="hidden"
-          animate="visible"
-        >
-          <div
-            className="hidden md:flex relative w-2/5 p-8 flex-col justify-center bg-cover bg-center transition-all duration-500"
-            style={{
-              backgroundImage: `url('${divImage}')`,
-              backgroundBlendMode: "overlay",
-            }}
-          />
+      <div className="relative flex w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-lg md:min-h-[560px] md:flex-row">
+        <div
+          className="relative hidden md:block md:w-2/5 bg-cover bg-center"
+          style={{
+            backgroundImage: `url('${divImage}')`,
+          }}
+          aria-hidden="true"
+        />
 
-          <motion.div
-            className="w-full md:w-3/5 p-10 flex flex-col justify-center"
-            variants={containerVariants}
-          >
-            <div className="flex items-start mb-6">
-              <motion.div
-                animate={{
-                  rotate: [0, 5, -5, 0],
-                  scale: [1, 1.05, 0.95, 1],
-                }}
-                transition={{
-                  duration: 4,
-                  ease: "easeInOut",
-                  repeat: Infinity,
-                  repeatType: "reverse",
-                }}
+        <div className="flex w-full flex-col justify-center p-6 sm:p-10 md:w-3/5">
+          <div className="mb-6">
+            <Link
+              href="/"
+              aria-label={`${BRAND_NAME} Home`}
+              className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Logo />
+            </Link>
+          </div>
+
+          <div className="mb-7">
+            <h1 className="font-display text-3xl font-bold tracking-tight text-card-foreground sm:text-4xl">
+              {BRAND_NAME} account
+            </h1>
+            <p className="mt-1.5 text-base text-muted-foreground">
+              Sign in to continue to your workspace
+            </p>
+          </div>
+
+          {errors.form ? (
+            <div
+              role="alert"
+              className="mb-5 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+            >
+              {errors.form}
+            </div>
+          ) : null}
+
+          <form onSubmit={handleLogin} className="space-y-5" noValidate>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="login-email"
+                className="block text-sm font-medium text-foreground"
               >
-                <Logo />
-              </motion.div>
+                Email
+              </label>
+              <Input
+                id="login-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEmail(val);
+                  if (touched.email) validateSingleField("email", val);
+                }}
+                onBlur={() => {
+                  setTouched((prev) => ({ ...prev, email: true }));
+                  if (email.trim()) validateSingleField("email", email.trim());
+                }}
+                placeholder="example@email.com"
+                aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? "login-email-error" : undefined}
+                className="h-11"
+              />
+              {errors.email ? (
+                <p
+                  id="login-email-error"
+                  role="alert"
+                  className="text-sm text-destructive"
+                >
+                  {errors.email}
+                </p>
+              ) : null}
             </div>
 
-            <motion.div className="mb-8" variants={itemVariants}>
-              <h2 className="text-4xl text-foreground font-medium mb-2">
-                NutriPlatform account
-              </h2>
-              <p className="text-xl text-muted-foreground">
-                Sign in to continue
-              </p>
-            </motion.div>
-
-            <form onSubmit={handleLogin} className="space-y-6">
-              <motion.div variants={itemVariants}>
-                <label className="block text-sm font-medium text-foreground mb-1">
-                  Email
-                </label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="example@email.com"
-                  className={`w-full px-4 py-3 rounded-lg border bg-muted/30 text-foreground focus:outline-none focus:ring-2 transition
-                    ${
-                      errors.email
-                        ? "border-destructive focus:ring-destructive"
-                        : "border-border focus:ring-brand"
-                    }`}
-                />
-                {errors.email && (
-                  <p className="text-sm text-destructive mt-1">
-                    {errors.email}
-                  </p>
-                )}
-              </motion.div>
-
-              <motion.div variants={itemVariants}>
-                <label className="block text-sm font-medium text-foreground mb-1">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="login-password"
+                  className="block text-sm font-medium text-foreground"
+                >
                   Password
                 </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="........"
-                    className={`w-full rounded-lg border bg-muted/30 px-4 py-3 pr-12 text-foreground focus:outline-none focus:ring-2 transition
-                      ${
-                        errors.password
-                          ? "border-destructive focus:ring-destructive"
-                          : "border-border focus:ring-brand"
-                      }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground transition-colors hover:text-foreground"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-5 w-5" />
-                    ) : (
-                      <Eye className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
-                {errors.password && (
-                  <p className="text-sm text-destructive mt-1">
-                    {errors.password}
-                  </p>
-                )}
-              </motion.div>
-
-              <motion.button
-                type="submit"
-                disabled={!isFormValid || isLoading}
-                variants={buttonHoverVariants}
-                initial="rest"
-                whileHover={isFormValid && !isLoading ? "hover" : undefined}
-                whileTap={isFormValid && !isLoading ? "tap" : undefined}
-                className={`w-full flex justify-center py-3 px-4 rounded-lg shadow-sm text-base font-medium text-button-primary-foreground
-                  bg-button-primary
-                  transition-opacity
-                  ${
-                    isFormValid && !isLoading
-                      ? "opacity-100 cursor-pointer"
-                      : "opacity-50 cursor-not-allowed"
-                  }`}
-              >
-                {isLoading ? "Signing in..." : "Sign in"}
-              </motion.button>
-
-              <motion.div
-                variants={itemVariants}
-                className="text-center text-sm text-muted-foreground"
-              >
-                Not onboard?{" "}
                 <Link
-                  href={registerHref}
-                  className="text-brand hover:text-brand/80 font-semibold underline underline-offset-4"
+                  href="/faq"
+                  className="text-xs font-medium text-muted-foreground underline-offset-4 hover:text-brand hover:underline"
                 >
-                  Sign up!
+                  Need help signing in?
                 </Link>
-              </motion.div>
-            </form>
-          </motion.div>
-        </motion.div>
+              </div>
+              <div className="relative">
+                <Input
+                  id="login-password"
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setPassword(val);
+                    if (touched.password) validateSingleField("password", val);
+                  }}
+                  onBlur={() => {
+                    setTouched((prev) => ({ ...prev, password: true }));
+                    if (password) validateSingleField("password", password);
+                  }}
+                  placeholder="........"
+                  aria-invalid={Boolean(errors.password)}
+                  aria-describedby={
+                    errors.password ? "login-password-error" : undefined
+                  }
+                  className="h-11 pr-11"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-r-md"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              {errors.password ? (
+                <p
+                  id="login-password-error"
+                  role="alert"
+                  className="text-sm text-destructive"
+                >
+                  {errors.password}
+                </p>
+              ) : null}
+            </div>
+
+            {TURNSTILE_SITE_KEY ? (
+              <div className="pt-1">
+                <div ref={turnstileContainerRef} />
+              </div>
+            ) : null}
+
+            <Button
+              type="submit"
+              disabled={isSubmitDisabled}
+              className="h-11 w-full text-base font-semibold"
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  Signing in...
+                </>
+              ) : (
+                "Sign in"
+              )}
+            </Button>
+
+            <div className="pt-2 text-center text-sm text-muted-foreground">
+              New to {BRAND_NAME}?{" "}
+              <Link
+                href={registerHref}
+                className="font-semibold text-brand underline underline-offset-4 hover:text-brand/80"
+              >
+                Create an account
+              </Link>
+            </div>
+          </form>
+        </div>
       </div>
     </main>
   );

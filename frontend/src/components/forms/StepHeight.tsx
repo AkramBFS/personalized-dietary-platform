@@ -1,77 +1,104 @@
 "use client";
 
 import React from "react";
+import { Input } from "@/components/ui/Input";
 
 interface Props {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   formData: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   setFormData: React.Dispatch<React.SetStateAction<any>>;
+  errors?: Record<string, string>;
+  showErrors?: boolean;
 }
 
-export default function StepHeight({ formData, setFormData }: Props) {
+export default function StepHeight({
+  formData,
+  setFormData,
+  errors = {},
+  showErrors = false,
+}: Props) {
+  const heightValue = Number(formData.height) || 170;
+
   return (
-    <div className="flex flex-col items-center w-full space-y-10">
-      {/* Header Section */}
-      <div className="text-center space-y-3">
-        <h2 className="text-3xl font-extrabold text-foreground tracking-tight">
+    <div className="flex w-full flex-col items-center space-y-8">
+      <div className="space-y-2 text-center">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
           How tall are you?
-        </h2>
-        <p className="text-muted-foreground font-medium max-w-xs mx-auto leading-relaxed">
-          Slide to set your height.
+        </h1>
+        <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
+          Adjust the slider or type your height directly in centimeters.
         </p>
       </div>
 
-      <div className="w-full max-w-md flex flex-col items-center space-y-12">
-        {/* Large Glass Display */}
-        <div className="relative bg-card/80 backdrop-blur-md px-10 py-6 rounded-3xl border border-border shadow-[0_8px_32px_rgba(0,0,0,0.05)]">
-          <div className="text-6xl font-black text-brand tabular-nums tracking-tighter">
-            {formData.height}
-            <span className="text-xl font-bold text-brand ml-2 uppercase">
+      <div className="flex w-full max-w-md flex-col items-center space-y-8">
+        <div className="rounded-2xl border border-border bg-muted/40 px-10 py-6 text-center">
+          <div className="text-5xl font-bold tabular-nums tracking-tight text-brand sm:text-6xl">
+            {heightValue}
+            <span className="ml-2 text-lg font-semibold uppercase text-muted-foreground">
               cm
             </span>
           </div>
-          {/* Decorative Arrow/Indicator */}
-          <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-4 h-4 bg-card/80 dark:bg-card border-r border-b border-border rotate-45 backdrop-blur-md"></div>
         </div>
 
-        <div className="w-full space-y-6">
-          <div className="relative px-2">
+        <div className="w-full space-y-4">
+          <div className="space-y-2">
+            <label
+              htmlFor="reg-height-slider"
+              className="block text-sm font-semibold text-foreground"
+            >
+              Height slider (120–250 cm)
+            </label>
             <input
+              id="reg-height-slider"
               type="range"
-              min="120"
-              max="250"
-              step="1"
-              value={formData.height}
+              min={120}
+              max={250}
+              step={1}
+              value={Math.min(250, Math.max(120, heightValue))}
               onChange={(e) =>
-                setFormData((prev: any) => ({
+                setFormData((prev: Record<string, unknown>) => ({
                   ...prev,
                   height: Number(e.target.value),
                 }))
               }
-              className="
-                w-full h-3 bg-brand/20 rounded-full appearance-none cursor-pointer 
-                accent-brand hover:accent-brand/80 transition-all
-                [&::-webkit-slider-thumb]:w-6 [&::-webkit-slider-thumb]:h-6
-                [&::-webkit-slider-thumb]:bg-brand [&::-webkit-slider-thumb]:rounded-full
-                [&::-webkit-slider-thumb]:border-4 [&::-webkit-slider-thumb]:border-card
-                [&::-webkit-slider-thumb]:shadow-lg
-              "
+              className="h-2.5 w-full cursor-pointer appearance-none rounded-full bg-secondary accent-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
-
-            {/* Ruler Markings */}
-            <div className="flex justify-between w-full px-1 mt-6 text-[11px] text-muted-foreground font-bold uppercase tracking-widest">
-              <span className="flex flex-col items-center gap-1">
-                <span className="h-2 w-px bg-brand/50"></span>
-                120 cm
-              </span>
-              <span className="hidden sm:flex flex-col items-center gap-1">
-                <span className="h-2 w-px bg-brand/50"></span>
-                185 cm
-              </span>
-              <span className="flex flex-col items-center gap-1">
-                <span className="h-2 w-px bg-brand/50"></span>
-                250 cm
-              </span>
+            <div className="flex justify-between text-xs font-medium text-muted-foreground">
+              <span>120 cm</span>
+              <span>185 cm</span>
+              <span>250 cm</span>
             </div>
+          </div>
+
+          <div className="space-y-1.5 pt-2">
+            <label
+              htmlFor="reg-height-input"
+              className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+            >
+              Exact height (cm)
+            </label>
+            <Input
+              id="reg-height-input"
+              type="number"
+              inputMode="numeric"
+              min={120}
+              max={250}
+              value={formData.height || ""}
+              onChange={(e) =>
+                setFormData((prev: Record<string, unknown>) => ({
+                  ...prev,
+                  height: e.target.value === "" ? "" : Number(e.target.value),
+                }))
+              }
+              aria-invalid={Boolean(showErrors && errors.height)}
+              className="h-11 rounded-xl"
+            />
+            {showErrors && errors.height ? (
+              <p role="alert" className="text-sm text-destructive">
+                {errors.height}
+              </p>
+            ) : null}
           </div>
         </div>
       </div>

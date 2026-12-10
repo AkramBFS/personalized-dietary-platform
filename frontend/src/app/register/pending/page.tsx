@@ -1,53 +1,67 @@
-"use client";
-
+import type { Metadata } from "next";
 import Link from "next/link";
-import { CheckCircle2, Home, Mail } from "lucide-react";
-import { motion } from "framer-motion";
+import { CheckCircle2, HelpCircle, Home, Mail } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Logo } from "@/components/layout/logo";
+import { BRAND_NAME } from "@/lib/brand";
+
+export const metadata: Metadata = {
+  title: "Application Under Review",
+  description:
+    "Your SVMB nutritionist application has been submitted and is currently under review.",
+};
 
 export default function PendingReviewPage() {
   return (
-    <main className="min-h-screen bg-background flex items-center justify-center p-6">
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="max-w-md w-full bg-card border border-border rounded-3xl p-8 text-center shadow-xl"
-      >
-        <div className="flex justify-center mb-6">
-          <div className="bg-emerald-500/10 p-4 rounded-full">
-            <CheckCircle2 className="w-12 h-12 text-emerald-500" />
+    <main className="flex min-h-dvh items-center justify-center bg-background px-4 py-12 text-foreground">
+      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 text-center shadow-sm">
+        <div className="mb-6 flex justify-center">
+          <Logo />
+        </div>
+
+        <div className="mb-5 flex justify-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-brand/10 text-brand">
+            <CheckCircle2 className="h-8 w-8" aria-hidden="true" />
           </div>
         </div>
-        
-        <h1 className="text-3xl font-bold text-foreground mb-4">Registration Submitted</h1>
-        
-        <p className="text-muted-foreground mb-8 leading-relaxed">
-          Your account is currently under review by our medical board. 
-          We'll verify your certifications and credentials within <span className="text-foreground font-semibold">1-7 business days</span>.
+
+        <h1 className="font-display text-2xl font-bold tracking-tight text-card-foreground sm:text-3xl">
+          Application Under Review
+        </h1>
+
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+          Thank you for applying to practice on {BRAND_NAME}. Our review team is
+          verifying your certifications and credentials — most applications are
+          reviewed within{" "}
+          <span className="font-semibold text-foreground">
+            1–7 business days
+          </span>
+          .
         </p>
 
-        <div className="bg-muted/30 border border-border rounded-2xl p-4 mb-8 flex items-start gap-3 text-left">
-          <Mail className="w-5 h-5 text-primary shrink-0 mt-0.5" />
+        <div className="mt-6 flex items-start gap-3 rounded-xl border border-border bg-muted/40 p-4 text-left">
+          <Mail className="mt-0.5 h-5 w-5 shrink-0 text-brand" aria-hidden="true" />
           <p className="text-sm text-muted-foreground">
-            A confirmation email has been sent to your inbox. Please check it for updates.
+            You will be able to sign in to your nutritionist dashboard as soon
+            as your account is approved. Watch your inbox for an update.
           </p>
         </div>
 
-        <div className="flex flex-col gap-3">
-          <Link 
-            href="/"
-            className="w-full bg-button-primary text-button-primary-foreground py-3 rounded-xl font-semibold flex items-center justify-center gap-2 hover:brightness-105 transition-all shadow-md"
-          >
-            <Home className="w-4 h-4" />
-            Back to Home
-          </Link>
-          <Link 
-            href="/login"
-            className="w-full bg-muted text-muted-foreground py-3 rounded-xl font-semibold hover:bg-muted/80 transition-all"
-          >
-            Sign in
-          </Link>
+        <div className="mt-7 flex flex-col gap-3">
+          <Button asChild className="w-full">
+            <Link href="/">
+              <Home className="h-4 w-4" aria-hidden="true" />
+              Back to Home
+            </Link>
+          </Button>
+          <Button asChild variant="outline" className="w-full">
+            <Link href="/faq">
+              <HelpCircle className="h-4 w-4" aria-hidden="true" />
+              Questions? Visit FAQ
+            </Link>
+          </Button>
         </div>
-      </motion.div>
+      </div>
     </main>
   );
 }
