@@ -17,6 +17,10 @@ import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
 import {
+  isHeroGlReady,
+  subscribeHeroGl,
+} from "@/components/landing/heroGlStore";
+import {
   getNutritionists,
   resolveApiUrl,
   type NutritionistListItem,
@@ -138,6 +142,7 @@ export default function ContentSection() {
   const panel1Ref = useRef<HTMLDivElement>(null);
   const panel2Ref = useRef<HTMLDivElement>(null);
   const panel3Ref = useRef<HTMLDivElement>(null);
+  const veilRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [staffCards, setStaffCards] = useState<StaffShowcaseCard[]>(
     SPECIALTY_FALLBACK_CARDS,
@@ -201,9 +206,27 @@ export default function ContentSection() {
       mm.add(
         "(min-width: 768px) and (prefers-reduced-motion: no-preference)",
         () => {
-          gsap.set(panel1, { xPercent: 0, opacity: 1 });
+          gsap.set(panel1, { xPercent: 0, yPercent: 0, y: 0, opacity: 1 });
           gsap.set(panel2, { xPercent: 100, filter: "blur(0px)", opacity: 1 });
           gsap.set(panel3, { xPercent: 100 });
+
+          // Scrubbed arrival for Panel 1 (active only when WebGL hero transition falls back)
+          const arrival = gsap.fromTo(
+            panel1,
+            { yPercent: 8, opacity: 0 },
+            {
+              yPercent: 0,
+              opacity: 1,
+              ease: "power2.out",
+              immediateRender: false,
+              scrollTrigger: {
+                trigger: container,
+                start: "top 80%",
+                end: "top top",
+                scrub: 1,
+              },
+            },
+          );
 
           const tl = gsap.timeline({
             scrollTrigger: {
@@ -218,7 +241,18 @@ export default function ContentSection() {
           });
 
           // Panel 1 -> Panel 2 slides right-to-left
-          tl.to(panel1, { xPercent: -45, opacity: 0, ease: "power1.inOut", duration: 1 }, 0);
+          tl.fromTo(
+            panel1,
+            { xPercent: 0, opacity: 1 },
+            {
+              xPercent: -45,
+              opacity: 0,
+              ease: "power1.inOut",
+              duration: 1,
+              immediateRender: false,
+            },
+            0,
+          );
           tl.to(panel2, { xPercent: 0, ease: "power1.inOut", duration: 1 }, 0);
 
           // Brief hold on title
@@ -230,6 +264,80 @@ export default function ContentSection() {
 
           // Short hold on staff cards before naturally unpinning into Section 3
           tl.to({}, { duration: 0.4 });
+
+          // GL mode: the scrubbed arrival above would play hidden under the
+          // hero WebGL dissolve canvas, so it is replaced by a time-based reveal
+          // that fires at the handoff (Services pin start) and reverses on scroll
+          // back. The veil is a plate-colored layer (no opacity/xPercent writes on
+          // panel 1, which the pinned timeline owns). Non-pin trigger only.
+          const veil = veilRef.current;
+          let teardownGlMode: (() => void) | undefined;
+          if (veil) {
+            const reveal = gsap
+              .timeline({ paused: true })
+              .fromTo(
+                veil,
+                { autoAlpha: 1 },
+                {
+                  autoAlpha: 0,
+                  duration: 0.7,
+                  ease: "power2.out",
+                  immediateRender: false,
+                },
+                0,
+              )
+              .fromTo(
+                panel1,
+                { y: 28 },
+                {
+                  y: 0,
+                  duration: 0.7,
+                  ease: "power2.out",
+                  immediateRender: false,
+                },
+                0,
+              );
+
+            const revealST = ScrollTrigger.create({
+              trigger: container,
+              start: "top top",
+              onEnter: () => reveal.play(),
+              onLeaveBack: () => reveal.reverse(),
+            });
+
+            const applyMode = () => {
+              if (isHeroGlReady()) {
+                arrival.scrollTrigger?.disable(false);
+                revealST.enable(false, false);
+                const past = revealST.scroll() >= revealST.start - 0.5;
+                reveal.progress(past ? 1 : 0).pause();
+                gsap.set(veil, { autoAlpha: past ? 0 : 1 });
+                if (past) {
+                  gsap.set(panel1, { yPercent: 0, y: 0 });
+                  tl.scrollTrigger?.update();
+                } else {
+                  gsap.set(panel1, { yPercent: 0, opacity: 1, y: 28 });
+                }
+              } else {
+                revealST.disable(false);
+                reveal.pause(0);
+                gsap.set(veil, { autoAlpha: 0 });
+                gsap.set(panel1, { y: 0 });
+                arrival.scrollTrigger?.enable(false, false);
+                arrival.scrollTrigger?.update();
+              }
+            };
+
+            applyMode();
+            const unsubscribe = subscribeHeroGl(applyMode);
+            teardownGlMode = () => {
+              unsubscribe();
+              revealST.kill();
+              reveal.kill();
+            };
+          }
+
+          return () => teardownGlMode?.();
         },
       );
 
@@ -237,6 +345,9 @@ export default function ContentSection() {
         gsap.set([panel1, panel2, panel3], {
           clearProps: "transform,opacity,filter",
         });
+        if (veilRef.current) {
+          gsap.set(veilRef.current, { autoAlpha: 0 });
+        }
       });
     },
     { scope: containerRef },
@@ -250,6 +361,13 @@ export default function ContentSection() {
       ref={containerRef}
       className="relative z-20 w-full md:h-dvh bg-background overflow-hidden text-foreground"
     >
+      {/* Handoff veil (GL mode only): plate-colored, faded out by the reveal */}
+      <div
+        ref={veilRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-[5] bg-background"
+        style={{ opacity: 0, visibility: "hidden" }}
+      />
       {/* =========================================
           SCREEN 1: INTERACTIVE SERVICES SHOWCASE
       ========================================= */}

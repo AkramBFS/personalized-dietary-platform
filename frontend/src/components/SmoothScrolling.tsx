@@ -43,6 +43,15 @@ export default function SmoothScrolling({
 
     lenisInstance.on("scroll", ScrollTrigger.update);
 
+    const onScrollTriggerRefresh = () => {
+      lenisInstance.resize();
+    };
+    const onScrollTriggerMatchMedia = () => {
+      requestAnimationFrame(() => lenisInstance.resize());
+    };
+    ScrollTrigger.addEventListener("refresh", onScrollTriggerRefresh);
+    ScrollTrigger.addEventListener("matchMedia", onScrollTriggerMatchMedia);
+
     const updateTime = (time: number) => {
       lenisInstance.raf(time * 1000);
     };
@@ -52,6 +61,8 @@ export default function SmoothScrolling({
 
     return () => {
       gsap.ticker.remove(updateTime);
+      ScrollTrigger.removeEventListener("refresh", onScrollTriggerRefresh);
+      ScrollTrigger.removeEventListener("matchMedia", onScrollTriggerMatchMedia);
       lenisInstance.off("scroll", ScrollTrigger.update);
     };
   }, [enabled]);

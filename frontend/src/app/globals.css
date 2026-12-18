@@ -345,6 +345,13 @@
     scroll-behavior: smooth;
   }
 
+  /* Lenis drives smooth scrolling on the landing page; CSS smooth scroll
+     interferes with Lenis frames and GSAP ScrollTrigger.refresh() restores. */
+  html.lenis,
+  html.lenis body {
+    scroll-behavior: auto !important;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;

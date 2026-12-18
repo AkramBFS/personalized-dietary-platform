@@ -286,16 +286,16 @@ export function FloatingChatbot() {
             </div>
           </ScrollArea>
 
-          {/* Wrapped Suggestions (never clips horizontally on 390px mobile) */}
+          {/* 2x2 Suggestion Grid */}
           {messages.length === 1 && !isLoading && (
             <div className="px-4 pb-3 pt-1">
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {CHATBOT_SUGGESTIONS.map((suggestion) => (
                   <button
                     key={suggestion}
                     type="button"
                     onClick={() => void sendMessage(suggestion)}
-                    className="rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                    className="flex items-center justify-center rounded-xl border border-border bg-background px-3 py-2 text-center text-xs font-medium leading-snug text-foreground transition-colors hover:border-primary hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                   >
                     {suggestion}
                   </button>

@@ -279,92 +279,207 @@ export default function UnifiedHeroSection() {
       const mm = gsap.matchMedia();
 
       mm.add("(prefers-reduced-motion: no-preference)", () => {
-        const isCompact = window.innerWidth < 768;
-        const scrollDistance = isCompact
-          ? 2400 + window.innerHeight
-          : 4000 + window.innerHeight;
+        const VIDEO_START = 1.5;
+        const VIDEO_DURATION = 6;
+        let rafSyncId: number | null = null;
+
+        gsap.set(overlayRef.current, { opacity: 1 });
+        gsap.set(heroContentRef.current, { opacity: 1, y: 0 });
+        gsap.set(scanLineRef.current, { opacity: 0, top: "0%" });
+        gsap.set(hudContainerRef.current, { autoAlpha: 0 });
 
         const tl = gsap.timeline({
+          onUpdate: () => syncFromTimeline(false),
           scrollTrigger: {
             trigger: triggerRef.current,
             start: "top top",
-            end: () => `+=${scrollDistance}`,
+            end: () =>
+              `+=${(window.innerWidth < 768 ? 2400 : 4000) + window.innerHeight}`,
             scrub: 0.5,
             pin: true,
             invalidateOnRefresh: true,
+            onUpdate: () => syncFromTimeline(false),
+            onRefresh: (self) => {
+              tl.totalProgress(self.progress, true);
+              scheduleForceSync();
+            },
           },
         });
 
-        tl.to(
+        function syncFromTimeline(forceVideo = false) {
+          const t = tl.time();
+
+          // Sync video frame deterministically from timeline playhead (immune to
+          // ScrollTrigger.refresh suppressing sub-tween callbacks on resize).
+          const video = videoRef.current;
+          if (
+            video &&
+            video.readyState >= 1 &&
+            Number.isFinite(video.duration) &&
+            video.duration > 0
+          ) {
+            if (!video.paused) video.pause();
+            const videoProgress = Math.min(
+              1,
+              Math.max(0, (t - VIDEO_START) / VIDEO_DURATION),
+            );
+            const maxTime = Math.max(0, video.duration - 0.02);
+            const targetTime = videoProgress * maxTime;
+            if (forceVideo || Math.abs(video.currentTime - targetTime) > 0.004) {
+              video.currentTime = targetTime;
+            }
+          }
+
+          if (heroContentRef.current) {
+            heroContentRef.current.style.pointerEvents =
+              t >= 1.45 ? "none" : "auto";
+          }
+
+          if (hudContainerRef.current) {
+            const hudInteractive = t >= 7.55;
+            hudContainerRef.current.style.pointerEvents = hudInteractive
+              ? "auto"
+              : "none";
+            if (!hudInteractive) {
+              setPinnedFood((prev) => (prev ? null : prev));
+              setHoveredFood((prev) => (prev ? null : prev));
+            }
+          }
+        }
+
+        function scheduleForceSync() {
+          syncFromTimeline(true);
+          if (rafSyncId !== null) cancelAnimationFrame(rafSyncId);
+          rafSyncId = requestAnimationFrame(() => {
+            rafSyncId = null;
+            syncFromTimeline(true);
+          });
+        }
+
+        tl.fromTo(
           overlayRef.current,
-          { opacity: 0, duration: 1.5, ease: "power2.inOut" },
+          { opacity: 1 },
+          {
+            opacity: 0,
+            duration: 1.5,
+            ease: "power2.inOut",
+            immediateRender: false,
+          },
           0,
         );
 
-        tl.to(
+        tl.fromTo(
           heroContentRef.current,
+          { opacity: 1, y: 0 },
           {
             opacity: 0,
             y: -80,
             duration: 1.5,
             ease: "power2.inOut",
-            onComplete: () => {
-              if (heroContentRef.current)
-                heroContentRef.current.style.pointerEvents = "none";
-            },
-            onReverseComplete: () => {
-              if (heroContentRef.current)
-                heroContentRef.current.style.pointerEvents = "auto";
-            },
+            immediateRender: false,
           },
           0,
         );
 
-        const videoObj = { time: 0 };
-        tl.to(
-          videoObj,
-          {
-            time: 1,
-            duration: 6,
-            ease: "none",
-            onUpdate: () => {
-              if (videoRef.current && !Number.isNaN(videoRef.current.duration) && videoRef.current.duration > 0) {
-                videoRef.current.currentTime =
-                  videoObj.time * videoRef.current.duration;
-              }
-            },
-          },
-          1.5,
-        );
+        // Video scrubbing window (1.5 -> 7.5), driven deterministically by syncFromTimeline.
+        tl.to({}, { duration: VIDEO_DURATION, ease: "none" }, VIDEO_START);
 
         tl.fromTo(
           scanLineRef.current,
           { opacity: 0, top: "0%" },
-          { opacity: 1, top: "100%", duration: 4, ease: "none" },
-          2.5,
-        ).to(scanLineRef.current, { opacity: 0, duration: 0.5 }, 6.5);
-
-        tl.to(
-          hudContainerRef.current,
           {
-            autoAlpha: 1,
-            duration: 0.5,
-            onStart: () => {
-              if (hudContainerRef.current)
-                hudContainerRef.current.style.pointerEvents = "auto";
-            },
-            onReverseComplete: () => {
-              setPinnedFood(null);
-              setHoveredFood(null);
-              if (hudContainerRef.current)
-                hudContainerRef.current.style.pointerEvents = "none";
-            },
+            opacity: 1,
+            top: "100%",
+            duration: 4,
+            ease: "none",
+            immediateRender: false,
           },
+          2.5,
+        );
+        tl.fromTo(
+          scanLineRef.current,
+          { opacity: 1 },
+          { opacity: 0, duration: 0.5, immediateRender: false },
+          6.5,
+        );
+
+        tl.fromTo(
+          hudContainerRef.current,
+          { autoAlpha: 0 },
+          { autoAlpha: 1, duration: 0.5, immediateRender: false },
           7.5,
         );
 
-        // Brief hold on the interactive layered burger before smoothly exiting to Section 2
-        tl.to({}, { duration: 2.2 });
+        // Hold on the interactive layered burger before transitioning to Section 2 (8.0 -> 10.5)
+        tl.to({}, { duration: 2.5 }, 8);
+
+        // Preserve scroll position across GSAP matchMedia breakpoint switches
+        // (works around GSAP ScrollTrigger wiping scroll.rec when a new pin
+        // trigger mounts inside matchMedia before _refreshAll restores scroll).
+        let isReverting = false;
+        let lastStableY = window.scrollY;
+        let savedBeforeRevertY: number | null = null;
+
+        const onWindowScroll = () => {
+          if (!isReverting) {
+            lastStableY = window.scrollY;
+          }
+        };
+        const onTriggerRevert = () => {
+          isReverting = true;
+          const y = window.scrollY > 0 ? window.scrollY : lastStableY;
+          if (y > 0) savedBeforeRevertY = y;
+        };
+        const onTriggerRefresh = () => {
+          isReverting = false;
+          scheduleForceSync();
+        };
+        const onTriggerMatchMedia = () => {
+          isReverting = false;
+          if (savedBeforeRevertY !== null && window.scrollY === 0) {
+            const restoreY = savedBeforeRevertY;
+            savedBeforeRevertY = null;
+            window.scrollTo({ top: restoreY, behavior: "instant" });
+            lastStableY = restoreY;
+            ScrollTrigger.update();
+            const st = tl.scrollTrigger;
+            if (st) tl.totalProgress(st.progress, true);
+            scheduleForceSync();
+          } else {
+            savedBeforeRevertY = null;
+            scheduleForceSync();
+          }
+        };
+
+        // Re-sync frame whenever video metadata/buffers load or viewport resizes
+        const videoEl = videoRef.current;
+        const onMediaSync = () => syncFromTimeline(true);
+        if (videoEl) {
+          videoEl.addEventListener("loadedmetadata", onMediaSync);
+          videoEl.addEventListener("loadeddata", onMediaSync);
+          videoEl.addEventListener("canplay", onMediaSync);
+        }
+        window.addEventListener("scroll", onWindowScroll, { passive: true });
+        window.addEventListener("resize", scheduleForceSync, { passive: true });
+        ScrollTrigger.addEventListener("revert", onTriggerRevert);
+        ScrollTrigger.addEventListener("refresh", onTriggerRefresh);
+        ScrollTrigger.addEventListener("matchMedia", onTriggerMatchMedia);
+
+        scheduleForceSync();
+
+        return () => {
+          if (rafSyncId !== null) cancelAnimationFrame(rafSyncId);
+          if (videoEl) {
+            videoEl.removeEventListener("loadedmetadata", onMediaSync);
+            videoEl.removeEventListener("loadeddata", onMediaSync);
+            videoEl.removeEventListener("canplay", onMediaSync);
+          }
+          window.removeEventListener("scroll", onWindowScroll);
+          window.removeEventListener("resize", scheduleForceSync);
+          ScrollTrigger.removeEventListener("revert", onTriggerRevert);
+          ScrollTrigger.removeEventListener("refresh", onTriggerRefresh);
+          ScrollTrigger.removeEventListener("matchMedia", onTriggerMatchMedia);
+        };
       });
     },
     { scope: triggerRef, dependencies: [prefersReducedMotion] },
@@ -599,7 +714,7 @@ export default function UnifiedHeroSection() {
         poster="/branding/final-frame.jpeg"
         muted
         playsInline
-        preload="metadata"
+        preload="auto"
         onLoadedData={() => setVideoReady(true)}
         className="absolute inset-0 w-full h-full object-cover z-0"
       />
@@ -649,10 +764,9 @@ export default function UnifiedHeroSection() {
 
           <div
             aria-hidden="true"
-            className="mt-12 inline-flex flex-col items-center gap-1.5 text-xs font-medium uppercase tracking-widest text-slate-300/80"
+            className="mt-12 inline-flex items-center justify-center"
           >
-            <span>Scroll to explore AI meal scan</span>
-            <ChevronDown className="size-4 motion-safe:animate-bounce text-[#3DDC97]" />
+            <ChevronDown className="size-5 motion-safe:animate-bounce text-[#3DDC97]" />
           </div>
         </div>
       </div>

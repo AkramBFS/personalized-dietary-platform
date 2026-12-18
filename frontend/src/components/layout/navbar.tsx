@@ -130,7 +130,8 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
   );
 
   // STATE B: Persistent floating glass pill — hidden during the hero scroll video and
-  // reappearing at the exact +=5200 measurement once the hero finishes.
+  // WebGL dissolve transition, reappearing right as the handoff to #services completes
+  // (4000 + 2 * V on desktop — matching +=5200 at 600px height and staying exact on taller screens).
   useGSAP(
     () => {
       if (!headerRef.current) return;
@@ -150,12 +151,13 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
         : null;
 
       if (unifiedSection && !prefersReduced) {
-        ScrollTrigger.create({
+        const st = ScrollTrigger.create({
           trigger: unifiedSection,
           start: "top top",
-          end: "+=5200",
+          end: () =>
+            `+=${(window.innerWidth < 768 ? 2400 : 4000) + 2 * window.innerHeight}`,
           invalidateOnRefresh: true,
-          // Only show when the hero section ends
+          // Only show once the hero + WebGL dissolve transition completes
           onLeave: () => {
             gsap.to(headerRef.current, {
               yPercent: 0,
@@ -164,8 +166,9 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
               ease: "power2.out",
             });
           },
-          // Hide again if the user scrolls back up into the hero section
+          // Hide again if the user scrolls back up into the dissolve / hero section
           onEnterBack: () => {
+            setServicesOpen(false);
             gsap.to(headerRef.current, {
               yPercent: -100,
               autoAlpha: 0,
@@ -174,6 +177,9 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
             });
           },
         });
+        if (st.progress >= 1) {
+          gsap.set(headerRef.current, { yPercent: 0, autoAlpha: 1 });
+        }
       } else {
         // On non-landing pages (or reduced motion), show immediately
         gsap.set(headerRef.current, { yPercent: 0, autoAlpha: 1 });
@@ -184,7 +190,11 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
 
   useEffect(() => {
     const handleScroll = () => {
-      setIsScrolled(window.scrollY > 50);
+      const y = window.scrollY;
+      setIsScrolled(y > 50);
+      if (y > 20) {
+        setServicesTopOpen(false);
+      }
     };
     handleScroll();
     window.addEventListener("scroll", handleScroll, { passive: true });
@@ -227,12 +237,12 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
     setOpen: (val: boolean) => void,
     overDarkHero: boolean,
   ) => (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
           className={cn(
-            "inline-flex items-center gap-1 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
+            "inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2.5 xl:px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
             overDarkHero
               ? isServicesActive
                 ? "bg-white/10 text-white font-semibold"
@@ -323,17 +333,17 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
             className="w-full flex justify-center pointer-events-none"
           >
             <div className="pointer-events-auto transition-all duration-500 ease-in-out flex items-center w-full rounded-none px-4 sm:px-6 lg:px-8 py-3 border border-transparent bg-transparent">
-              <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4">
+              <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 lg:grid lg:grid-cols-[1fr_auto_1fr]">
                 <Link
                   href="/"
                   aria-label={`${BRAND_NAME} home`}
-                  className="flex shrink-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex shrink-0 items-center rounded-md lg:justify-self-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <Logo forceDark />
                 </Link>
 
-                {/* Desktop Nav */}
-                <div className="hidden lg:flex lg:items-center lg:gap-1">
+                {/* Desktop Nav (mathematically centered to align with hero text) */}
+                <div className="hidden lg:flex lg:items-center lg:gap-1 lg:justify-self-center">
                   {renderServicesDropdown(
                     servicesTopOpen,
                     setServicesTopOpen,
@@ -347,7 +357,7 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
                         href={item.href}
                         aria-current={active ? "page" : undefined}
                         className={cn(
-                          "rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "whitespace-nowrap rounded-md px-2.5 xl:px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           active
                             ? "bg-white/10 text-white font-semibold"
                             : "text-white/90 hover:bg-white/10 hover:text-[#3DDC97]",
@@ -360,7 +370,7 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
                 </div>
 
                 {/* Desktop Right Actions */}
-                <div className="hidden lg:flex lg:items-center lg:gap-2.5">
+                <div className="hidden lg:flex lg:items-center lg:gap-2.5 lg:justify-self-end">
                   {profileIdentity ? (
                     <UserProfileDropdown
                       user={{
@@ -422,22 +432,22 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
             className={cn(
               "pointer-events-auto transition-all duration-500 ease-in-out backdrop-blur-md flex items-center",
               isScrolled
-                ? "w-full lg:w-[86vw] xl:w-[78vw] max-w-7xl lg:mt-3 rounded-none lg:rounded-full px-4 sm:px-6 py-2 shadow-xl bg-white/80 dark:bg-white/10 border border-border/30 dark:border-transparent"
+                ? "w-full lg:w-[92vw] xl:w-[82vw] max-w-7xl lg:mt-3 rounded-none lg:rounded-full px-4 sm:px-6 py-2 shadow-xl bg-white/80 dark:bg-white/10 border border-border/30 dark:border-transparent"
                 : "w-full rounded-none px-4 sm:px-6 lg:px-8 py-3 border border-transparent bg-transparent",
             )}
           >
-            <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4">
+            <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 lg:grid lg:grid-cols-[1fr_auto_1fr]">
               {/* Brand Logo */}
               <Link
                 href="/"
                 aria-label={`${BRAND_NAME} home`}
-                className="flex shrink-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex shrink-0 items-center rounded-md lg:justify-self-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Logo />
               </Link>
 
-              {/* Desktop Navigation */}
-              <div className="hidden lg:flex lg:items-center lg:gap-1">
+              {/* Desktop Navigation (mathematically centered) */}
+              <div className="hidden lg:flex lg:items-center lg:gap-1 lg:justify-self-center">
                 {renderServicesDropdown(servicesOpen, setServicesOpen, false)}
 
                 {DIRECT_NAV_ITEMS.map((item) => {
@@ -448,7 +458,7 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "whitespace-nowrap rounded-md px-2.5 xl:px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         active
                           ? "bg-accent text-accent-foreground font-semibold"
                           : "text-foreground/85 hover:bg-accent/60 hover:text-foreground",
@@ -461,7 +471,7 @@ export const HeroHeader = ({ isLanding = false }: { isLanding?: boolean }) => {
               </div>
 
               {/* Desktop Right Actions */}
-              <div className="hidden lg:flex lg:items-center lg:gap-2.5">
+              <div className="hidden lg:flex lg:items-center lg:gap-2.5 lg:justify-self-end">
                 <ThemeToggle />
                 {profileIdentity ? (
                   <UserProfileDropdown
